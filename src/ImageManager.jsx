@@ -19,7 +19,7 @@ async function readResponse(response, fallback) {
   return data;
 }
 
-function ImageManager({ onClose, onImagesChanged }) {
+function ImageManager({ onClose }) {
   const [mediaType, setMediaType] = useState("image");
   const [category, setCategory] = useState("slides");
   const [media, setMedia] = useState([]);
@@ -121,7 +121,6 @@ function ImageManager({ onClose, onImagesChanged }) {
       setFile(null);
       formElement.reset();
       await loadMedia();
-      if (mediaType === "image" && category === "logo") await onImagesChanged();
     } catch (uploadError) {
       setError(uploadError.message || `Could not upload ${mediaLabel}.`);
     } finally {
@@ -139,7 +138,6 @@ function ImageManager({ onClose, onImagesChanged }) {
       });
       await readResponse(response, `Could not delete ${mediaLabel}.`);
       await loadMedia();
-      if (mediaType === "image" && category === "logo") await onImagesChanged();
     } catch (deleteError) {
       setError(deleteError.message || `Could not delete ${mediaLabel}.`);
     }
@@ -170,7 +168,6 @@ function ImageManager({ onClose, onImagesChanged }) {
       await readResponse(response, `Could not update ${mediaLabel}.`);
       resetEditing();
       await loadMedia();
-      if (mediaType === "image" && category === "logo") await onImagesChanged();
     } catch (saveError) {
       setError(saveError.message || `Could not update ${mediaLabel}.`);
     } finally {

@@ -6,12 +6,15 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Copy,
   DoorOpen,
+  Eye,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Images,
+  KeyRound,
   Pencil,
   Plus,
   Search,
@@ -19,9 +22,12 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import ImageManager from "./ImageManager.jsx";
+import apartmentDiningRoom from "./assets/DINING.jpeg";
+import { formatTenantDate } from "./tenantUtils.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const PAGE_SIZE = 6;
@@ -42,12 +48,24 @@ function formatFloor(floor) {
   return `${floor}th floor`;
 }
 
-function OwnerDashboard({ user, onSignOut }) {
+function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const [apartments, setApartments] = useState([]);
+  const [tenants, setTenants] = useState([]);
+  const [tenantsLoading, setTenantsLoading] = useState(true);
+  const [tenantsError, setTenantsError] = useState("");
   const [contactMessages, setContactMessages] = useState([]);
   const [contactMessagesLoading, setContactMessagesLoading] = useState(true);
   const [contactMessagesError, setContactMessagesError] = useState("");
   const [contactMessagesNotice, setContactMessagesNotice] = useState("");
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [usersError, setUsersError] = useState("");
+  const [usersNotice, setUsersNotice] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [userActionId, setUserActionId] = useState("");
+  const [recoveryCodeDialog, setRecoveryCodeDialog] = useState(null);
+  const [recoveryCodeCopied, setRecoveryCodeCopied] = useState(false);
+  const [recoveryCodeCopyError, setRecoveryCodeCopyError] = useState("");
   const [replyDrafts, setReplyDrafts] = useState({});
   const [savingReplyId, setSavingReplyId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -61,7 +79,6 @@ function OwnerDashboard({ user, onSignOut }) {
   const [saving, setSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [imageManagerOpen, setImageManagerOpen] = useState(false);
-  const [brandLogoId, setBrandLogoId] = useState(null);
 
   async function loadApartments() {
     setLoading(true);
@@ -93,20 +110,40 @@ function OwnerDashboard({ user, onSignOut }) {
     }
   }
 
+  async function loadTenants() {
+    setTenantsLoading(true);
+    setTenantsError("");
+    try {
+      const response = await fetch(`${API_URL}/tenants`, { credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load tenants.");
+      setTenants(data);
+    } catch (loadError) {
+      setTenantsError(loadError.message || "Could not load tenants.");
+    } finally {
+      setTenantsLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadApartments();
     loadContactMessages();
-    loadBrandLogo();
+    loadUsers();
+    loadTenants();
   }, []);
 
-  async function loadBrandLogo() {
+  async function loadUsers() {
+    setUsersLoading(true);
+    setUsersError("");
     try {
-      const response = await fetch(`${API_URL}/images/logo`, { credentials: "include" });
+      const response = await fetch(`${API_URL}/users`, { credentials: "include" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not load property logo.");
-      setBrandLogoId(data[0]?.photo_id || null);
-    } catch (logoError) {
-      console.error("Could not load property logo:", logoError);
+      if (!response.ok) throw new Error(data.error || "Could not load users.");
+      setUsers(data);
+    } catch (loadError) {
+      setUsersError(loadError.message || "Could not load users.");
+    } finally {
+      setUsersLoading(false);
     }
   }
 
@@ -137,6 +174,106 @@ function OwnerDashboard({ user, onSignOut }) {
     (page - 1) * PAGE_SIZE,
     page * PAGE_SIZE,
   );
+  const filteredUsers = users.filter((account) => {
+    const searchTerm = userSearch.trim().toLowerCase();
+    return !searchTerm ||
+      account.full_name.toLowerCase().includes(searchTerm) ||
+      account.email.toLowerCase().includes(searchTerm) ||
+      String(account.user_id).includes(searchTerm);
+  });
+
+  async function changeUserRole(account, role) {
+    setUserActionId(String(account.user_id));
+    setUsersError("");
+    setUsersNotice("");
+    try {
+      const response = await fetch(`${API_URL}/users/${account.user_id}/role`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not update user role.");
+      setUsers((current) => current.map((item) =>
+        item.user_id === data.user_id ? data : item,
+      ));
+      setUsersNotice(`Updated ${data.full_name}'s role to ${data.role}.`);
+    } catch (changeError) {
+      const message = changeError.message || "Could not update user role.";
+      await loadUsers();
+      setUsersError(message);
+    } finally {
+      setUserActionId("");
+    }
+  }
+
+  async function deleteUser(account) {
+    if (!window.confirm(`Delete the account for ${account.full_name} (${account.email})? This cannot be undone.`)) {
+      return;
+    }
+    setUserActionId(String(account.user_id));
+    setUsersError("");
+    setUsersNotice("");
+    try {
+      const response = await fetch(`${API_URL}/users/${account.user_id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete user.");
+      setUsers((current) => current.filter((item) => item.user_id !== account.user_id));
+      setUsersNotice(`Deleted the account for ${account.full_name}.`);
+    } catch (deleteError) {
+      const message = deleteError.message || "Could not delete user.";
+      await loadUsers();
+      setUsersError(message);
+    } finally {
+      setUserActionId("");
+    }
+  }
+
+  async function issueUserRecoveryCode(account) {
+    if (!window.confirm(`Verify ${account.full_name}'s identity before issuing a recovery code. Continue?`)) {
+      return;
+    }
+
+    setUserActionId(String(account.user_id));
+    setUsersError("");
+    setUsersNotice("");
+    setRecoveryCodeCopied(false);
+    setRecoveryCodeCopyError("");
+    try {
+      const response = await fetch(
+        `${API_URL}/users/${account.user_id}/password-recovery-code`,
+        { method: "POST", credentials: "include" },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not issue a recovery code.");
+      setRecoveryCodeDialog(data);
+    } catch (issueError) {
+      setUsersError(issueError.message || "Could not issue a recovery code.");
+    } finally {
+      setUserActionId("");
+    }
+  }
+
+  async function copyRecoveryCode() {
+    if (!recoveryCodeDialog) return;
+    setRecoveryCodeCopyError("");
+    try {
+      await navigator.clipboard.writeText(recoveryCodeDialog.recovery_code);
+      setRecoveryCodeCopied(true);
+    } catch {
+      setRecoveryCodeCopyError("Could not copy automatically. Select and copy the code above.");
+    }
+  }
+
+  function closeRecoveryCodeDialog() {
+    setRecoveryCodeDialog(null);
+    setRecoveryCodeCopied(false);
+    setRecoveryCodeCopyError("");
+  }
 
   function openCreateModal() {
     setEditingApartment(null);
@@ -253,20 +390,12 @@ function OwnerDashboard({ user, onSignOut }) {
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
-        <a className="brand" href="#" aria-label="La Grâce Apartments home">
+        <a className="brand" href="#" aria-label="WEST WIND APARTMENT home">
           <span className="brand-mark">
-            {brandLogoId ? (
-              <img
-                className="brand-logo"
-                src={`${API_URL}/images/logo/${brandLogoId}/file`}
-                alt=""
-                onError={() => setBrandLogoId(null)}
-              />
-            ) : <Building2 size={21} strokeWidth={1.8} />}
+            <Building2 size={21} strokeWidth={1.8} />
           </span>
           <span className="brand-copy">
-            <strong>La Grâce</strong>
-            <small>APARTMENTS</small>
+            <strong>WEST WIND APARTMENT</strong>
           </span>
         </a>
 
@@ -278,8 +407,14 @@ function OwnerDashboard({ user, onSignOut }) {
           <a className="nav-link active" href="#apartments" onClick={() => setMobileNavOpen(false)}>
             <Building2 size={18} /> <span>Apartments</span><span className="nav-count">{apartments.length}</span>
           </a>
+          <a className="nav-link" href="#tenants" onClick={() => setMobileNavOpen(false)}>
+            <Users size={18} /> <span>Tenants</span><span className="nav-count">{tenants.length}</span>
+          </a>
           <a className="nav-link" href="#messages" onClick={() => setMobileNavOpen(false)}>
             <MessageSquare size={18} /> <span>Messages</span><span className="nav-count">{contactMessages.length}</span>
+          </a>
+          <a className="nav-link" href="#users" onClick={() => setMobileNavOpen(false)}>
+            <Users size={18} /> <span>Users</span><span className="nav-count">{users.length}</span>
           </a>
           <button
             className="nav-link media-nav"
@@ -320,7 +455,8 @@ function OwnerDashboard({ user, onSignOut }) {
         </header>
 
         <div className="page-wrap" id="apartments">
-          <section className="welcome-row">
+          <section className="welcome-row dashboard-welcome">
+            <img src={apartmentDiningRoom} alt="" aria-hidden="true" />
             <div>
               <div className="eyebrow"><Sparkles size={14} /> YOUR PROPERTY, AT A GLANCE</div>
               <h1>Good morning<span className="title-period">.</span></h1>
@@ -441,6 +577,183 @@ function OwnerDashboard({ user, onSignOut }) {
             <div className="privacy-note"><Check size={14} /> Apartment details are stored in your PostgreSQL database.</div>
           </section>
 
+          <section className="listing-section" id="tenants">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">RESIDENT DIRECTORY</div>
+                <h2>Tenants <span className="heading-count">{tenants.length}</span></h2>
+                <p>Tenant names, stay dates, and rent and deposit amounts.</p>
+              </div>
+              <div className="tenant-directory-actions">
+                <button className="secondary-button" type="button" onClick={loadTenants} disabled={tenantsLoading}>
+                  {tenantsLoading ? "Refreshing..." : "Refresh"}
+                </button>
+                <button className="primary-button" type="button" onClick={() => onNavigate("/tenant-registration")}>
+                  <Plus size={16} /> Register tenant
+                </button>
+              </div>
+            </div>
+
+            {tenantsError && (
+              <div className="alert error-alert" role="alert">
+                <span>{tenantsError}</span><button onClick={loadTenants}>Try again</button>
+              </div>
+            )}
+            {tenantsLoading ? (
+              <div className="empty-state"><div className="spinner" />Loading tenants...</div>
+            ) : tenants.length ? (
+              <div className="table-card">
+                <div className="table-scroll">
+                  <table className="tenant-table">
+                    <thead>
+                      <tr>
+                        <th>TENANT</th><th>ARRIVAL DATE</th><th>DEPARTURE DATE</th>
+                        <th>RENT</th><th>SECURITY DEPOSIT</th><th>TOTAL</th><th>ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tenants.map((tenant) => (
+                        <tr key={tenant.tenant_id}>
+                          <td data-label="Tenant">
+                            <div className="user-name-cell">
+                              <strong>{tenant.full_name}</strong>
+                            </div>
+                          </td>
+                          <td data-label="Arrival date">{formatTenantDate(tenant.arrival_date)}</td>
+                          <td data-label="Departure date">{formatTenantDate(tenant.departure_date)}</td>
+                          <td data-label="Rent">{Number(tenant.rent_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td data-label="Security deposit">{Number(tenant.security_deposit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td data-label="Total"><strong>{Number(tenant.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
+                          <td data-label="Actions">
+                            <button
+                              className="secondary-button tenant-view-button"
+                              type="button"
+                              onClick={() => onNavigate(`/tenant-details/${tenant.tenant_id}`)}
+                            >
+                              <Eye size={14} /> View details
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span className="empty-icon"><Users size={22} /></span>
+                <strong>No tenants registered</strong>
+                <span>Register a tenant account to connect it with an apartment unit.</span>
+                <button className="text-button" type="button" onClick={() => onNavigate("/tenant-registration")}>
+                  <Plus size={15} /> Register your first tenant
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="listing-section" id="users">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">ACCOUNT ACCESS</div>
+                <h2>Users <span className="heading-count">{users.length}</span></h2>
+                <p>Review accounts, manage roles, and remove access when needed.</p>
+              </div>
+              <button className="secondary-button" type="button" onClick={loadUsers} disabled={usersLoading}>
+                {usersLoading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+
+            <div className="toolbar user-toolbar">
+              <label className="search-box">
+                <Search size={17} />
+                <input
+                  type="search"
+                  placeholder="Search by name, email, or ID..."
+                  value={userSearch}
+                  onChange={(event) => setUserSearch(event.target.value)}
+                />
+              </label>
+              <span className="results-count">{filteredUsers.length} {filteredUsers.length === 1 ? "user" : "users"}</span>
+            </div>
+
+            {usersError && (
+              <div className="alert error-alert" role="alert">
+                <span>{usersError}</span><button onClick={loadUsers}>Try again</button>
+              </div>
+            )}
+            {usersNotice && <div className="message-notice" role="status">{usersNotice}</div>}
+
+            {usersLoading ? (
+              <div className="empty-state"><div className="spinner" />Loading users...</div>
+            ) : filteredUsers.length ? (
+              <div className="table-card">
+                <div className="table-scroll">
+                  <table className="user-table">
+                    <thead>
+                      <tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>JOINED</th><th className="actions-heading">ACTIONS</th></tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.map((account) => {
+                        const isCurrentUser = String(account.user_id) === String(user.user_id);
+                        const isBusy = userActionId === String(account.user_id);
+                        return (
+                          <tr key={account.user_id}>
+                            <td><div className="user-name-cell"><strong>{account.full_name}</strong><small>Account #{account.user_id}{isCurrentUser ? " · You" : ""}</small></div></td>
+                            <td>{account.email}</td>
+                            <td>
+                              <label className="sr-only" htmlFor={`user-role-${account.user_id}`}>Role for {account.full_name}</label>
+                              <select
+                                id={`user-role-${account.user_id}`}
+                                className="user-role-select"
+                                value={account.role}
+                                disabled={isCurrentUser || Boolean(userActionId)}
+                                onChange={(event) => changeUserRole(account, event.target.value)}
+                              >
+                                <option value="owner">Owner</option>
+                                <option value="resident">Resident</option>
+                              </select>
+                            </td>
+                            <td>{new Date(account.created_at).toLocaleDateString()}</td>
+                            <td className="user-actions-cell">
+                              <div className="user-table-actions">
+                                {account.role === "resident" && (
+                                  <button
+                                    className="secondary-button user-recovery-button"
+                                    type="button"
+                                    disabled={Boolean(userActionId)}
+                                    onClick={() => issueUserRecoveryCode(account)}
+                                    aria-label={`Issue a recovery code for ${account.full_name}`}
+                                  >
+                                    <KeyRound size={14} /> {isBusy ? "Generating..." : "Recovery code"}
+                                  </button>
+                                )}
+                              <button
+                                className="user-delete-button"
+                                type="button"
+                                disabled={isCurrentUser || Boolean(userActionId)}
+                                onClick={() => deleteUser(account)}
+                                aria-label={`Delete ${account.full_name}'s account`}
+                              >
+                                <Trash2 size={15} /> {isBusy ? "Working..." : "Delete"}
+                              </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span className="empty-icon"><Users size={22} /></span>
+                <strong>{users.length ? "No users match your search" : "No user accounts found"}</strong>
+                <span>{users.length ? "Try another name, email, or ID." : "User accounts will appear here."}</span>
+              </div>
+            )}
+          </section>
+
           <section className="listing-section" id="messages">
             <div className="section-heading">
               <div>
@@ -538,7 +851,7 @@ function OwnerDashboard({ user, onSignOut }) {
             )}
           </section>
 
-          <footer className="page-footer"><span>© {new Date().getFullYear()} La Grâce Apartments</span><span>Made for a better place to call home <span className="footer-heart">♥</span></span></footer>
+          <footer className="page-footer"><span>© {new Date().getFullYear()} WEST WIND APARTMENT</span><span>Made for a better place to call home <span className="footer-heart">♥</span></span></footer>
         </div>
       </main>
 
@@ -576,10 +889,56 @@ function OwnerDashboard({ user, onSignOut }) {
           </section>
         </div>
       )}
+      {recoveryCodeDialog && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeRecoveryCodeDialog();
+          }}
+        >
+          <section
+            className="modal recovery-code-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="recovery-code-title"
+          >
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">RESIDENT ACCOUNT RECOVERY</span>
+                <h2 id="recovery-code-title">Recovery code</h2>
+                <p>{recoveryCodeDialog.full_name} · {recoveryCodeDialog.email}</p>
+              </div>
+              <button
+                className="icon-button close-modal"
+                type="button"
+                onClick={closeRecoveryCodeDialog}
+                aria-label="Close recovery code"
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p className="recovery-code-instructions">
+              Give this code directly to the resident after verifying their identity. It expires in 30 minutes and can only be used once.
+            </p>
+            <code className="recovery-code-value">{recoveryCodeDialog.recovery_code}</code>
+            {recoveryCodeCopyError && (
+              <div className="alert modal-error" role="alert">{recoveryCodeCopyError}</div>
+            )}
+            {recoveryCodeCopied && (
+              <div className="password-recovery-success" role="status">Recovery code copied.</div>
+            )}
+            <div className="modal-actions">
+              <button className="cancel-button" type="button" onClick={closeRecoveryCodeDialog}>Close</button>
+              <button className="primary-button" type="button" onClick={copyRecoveryCode}>
+                <Copy size={15} /> Copy code
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {imageManagerOpen && (
         <ImageManager
           onClose={() => setImageManagerOpen(false)}
-          onImagesChanged={loadBrandLogo}
         />
       )}
     </div>

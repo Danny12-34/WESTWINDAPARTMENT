@@ -40,12 +40,12 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
       <section className="auth-card">
         <a className="auth-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/"); }}>
           <span className="brand-mark"><Building2 size={21} /></span>
-          <span><strong>La Grâce</strong><small>APARTMENTS</small></span>
+          <span><strong>WEST WIND APARTMENT</strong></span>
         </a>
         <div className="auth-heading">
-          <span className="landing-eyebrow">{isSignup ? "JOIN La Grâce" : "OWNER ACCESS"}</span>
+          <span className="landing-eyebrow">{isSignup ? "JOIN WEST WIND APARTMENT" : "OWNER ACCESS"}</span>
           <h1>{isSignup ? "Create your account" : "Welcome back"}</h1>
-          <p>{isSignup ? "Create an account to get started." : "Sign in to manage La Grâce Apartments."}</p>
+          <p>{isSignup ? "Create an account to get started." : "Sign in to manage WEST WIND APARTMENT."}</p>
         </div>
         {isSignup && <div className="auth-owner-note">The first account created becomes the property Owner. Later signups do not receive dashboard access.</div>}
         <form className="auth-form" onSubmit={submit}>
@@ -64,6 +64,15 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
             <input type="password" autoComplete={isSignup ? "new-password" : "current-password"} minLength="8" maxLength="128" required value={password} onChange={(event) => setPassword(event.target.value)} />
             {isSignup && <small>Use at least 8 characters.</small>}
           </label>
+          {!isSignup && (
+            <button
+              className="auth-forgot"
+              type="button"
+              onClick={() => onNavigate("/forgot-password")}
+            >
+              Forgot password?
+            </button>
+          )}
           {error && <div className="alert modal-error" role="alert">{error}</div>}
           <button type="submit" className="primary-button auth-submit" disabled={submitting}>
             {isSignup ? <UserPlus size={16} /> : <LogIn size={16} />}
@@ -71,7 +80,7 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
           </button>
         </form>
         <p className="auth-switch">
-          {isSignup ? "Already have an account?" : "New to La Grâce?"}{" "}
+          {isSignup ? "Already have an account?" : "New to WEST WIND APARTMENT?"}{" "}
           <button onClick={() => onNavigate(isSignup ? "/login" : "/signup")}>
             {isSignup ? "Log in" : "Create an account"}
           </button>

@@ -4,23 +4,41 @@ import apartmentExterior from "./assets/OUT3.jpeg";
 import apartmentCourtyard from "./assets/OUT2.jpeg";
 import apartmentEntrance from "./assets/0UT1.jpeg";
 import apartmentLivingRoom from "./assets/INSIDE.jpeg";
-import apartmentLogo from "./assets/Logo.jpg";
+import apartmentDiningRoom from "./assets/DINING.jpeg";
+import apartmentWardrobe from "./assets/BEDROOM-WARDROBE.jpeg";
+import apartmentBathroomToilet from "./assets/BATHROOM-TOILET.jpeg";
+import apartmentBathroomSink from "./assets/BATHROOM-SINK.jpeg";
+import apartmentBathroomShower from "./assets/BATHROOM-SHOWER.jpeg";
+import apartmentBathroomEnsuite from "./assets/BATHROOM-ENSUITE.jpeg";
+import apartmentBedroomWindow from "./assets/BEDROOM-WINDOW.jpeg";
+import apartmentEntryWalkway from "./assets/APARTMENT-COURTYARD.jpeg";
+import apartmentKitchen from "./assets/APARTMENT-KITCHEN.jpeg";
+import apartmentNeighborhood from "./assets/NEIGHBORHOOD-VIEW.jpeg";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const featuredPhotos = [
-  { id: "exterior", name: "A welcoming place to call home", description: "A first look at La Grâce Apartments.", src: apartmentExterior },
+  { id: "dining-room", name: "A warm place to gather", description: "Comfortable living spaces at WEST WIND APARTMENT.", src: apartmentDiningRoom },
+  { id: "exterior", name: "A welcoming place to call home", description: "A first look at WEST WIND APARTMENT.", src: apartmentExterior },
   { id: "courtyard", name: "Room to settle in", description: "A closer look at the apartment community.", src: apartmentCourtyard },
   { id: "entrance", name: "Come on in", description: "Thoughtful details from the outside in.", src: apartmentEntrance },
   { id: "living-room", name: "Comfort, right at home", description: "A warm, inviting space made for living.", src: apartmentLivingRoom },
+  { id: "kitchen", name: "Cook, gather, and unwind", description: "An open-plan kitchen and living area.", src: apartmentKitchen },
+  { id: "bedroom-wardrobe", name: "A restful place to recharge", description: "A calm bedroom with generous storage.", src: apartmentWardrobe },
+  { id: "bedroom-window", name: "A room filled with daylight", description: "Bright bedroom windows and a neighborhood view.", src: apartmentBedroomWindow },
+  { id: "bathroom-ensuite", name: "A bright, well-appointed bathroom", description: "Clean finishes and a spacious layout.", src: apartmentBathroomEnsuite },
+  { id: "bathroom-shower", name: "Everyday comfort", description: "A private bathroom with shower and toilet.", src: apartmentBathroomShower },
+  { id: "bathroom-sink", name: "Thoughtful bathroom details", description: "A clean, practical washroom space.", src: apartmentBathroomSink },
+  { id: "bathroom-toilet", name: "A fresh and private bathroom", description: "Bright tile and modern bathroom fixtures.", src: apartmentBathroomToilet },
+  { id: "entry-walkway", name: "A welcoming entrance", description: "A quiet walkway into the apartment community.", src: apartmentEntryWalkway },
+  { id: "neighborhood", name: "A view of the neighborhood", description: "Discover the surroundings near WEST WIND APARTMENT.", src: apartmentNeighborhood },
 ];
 const imageGroups = [
   { id: "slides", title: "A place to feel at home", description: "Explore our property." },
-  { id: "content", title: "Thoughtfully made for living", description: "Discover what makes La Grâce special." },
-  { id: "logo", title: "Our property", description: "The La Grâce Apartments identity." },
+  { id: "content", title: "Thoughtfully made for living", description: "Discover what makes WEST WIND APARTMENT special." },
 ];
 
 function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
-  const [images, setImages] = useState({ slides: [], content: [], logo: [] });
+  const [images, setImages] = useState({ slides: [], content: [] });
   const [videos, setVideos] = useState({ slides: [], content: [] });
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -29,6 +47,19 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactFormError, setContactFormError] = useState("");
   const [contactFormSuccess, setContactFormSuccess] = useState("");
+
+  const accountPath =
+    user?.role === "owner"
+      ? "/dashboard"
+      : user?.role === "resident"
+        ? "/tenant-registration"
+        : "/signup";
+  const accountActionLabel =
+    user?.role === "owner"
+      ? "Open dashboard"
+      : user?.role === "resident"
+        ? "Register as tenant"
+        : "Become a resident";
 
   useEffect(() => {
     if (page !== "home") return undefined;
@@ -105,7 +136,6 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
     return () => window.clearInterval(intervalId);
   }, [page, heroItems.length, hasHeroVideos]);
 
-  const logo = images.logo[0];
   const activeSlide = heroItems[activeSlideIndex];
 
   function showPreviousSlide() {
@@ -160,11 +190,9 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
       <header className="site-header">
         <a className="site-brand" href="/" onClick={(event) => { event.preventDefault(); navigateFromMenu("/"); }}>
           <span className="site-brand-mark">
-            {logo ? (
-              <img src={`${API_URL}/images/logo/${logo.photo_id}/file`} alt="" />
-            ) : <img src={apartmentLogo} alt="" />}
+            <Building2 size={21} />
           </span>
-          <span className="site-brand-copy"><strong>La Grâce</strong><small>APARTMENTS</small></span>
+          <span className="site-brand-copy"><strong>WEST WIND APARTMENT</strong></span>
         </a>
         <button
           className="site-nav-toggle"
@@ -208,6 +236,9 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
               {user.role === "owner" && (
                 <button className="site-nav-primary" onClick={() => navigateFromMenu("/dashboard")}>Dashboard <ArrowRight size={15} /></button>
               )}
+              {user.role === "resident" && (
+                <button className="site-nav-primary" onClick={() => navigateFromMenu("/tenant-registration")}>Register as tenant <ArrowRight size={15} /></button>
+              )}
               <button className="site-nav-link site-nav-account" onClick={signOutFromMenu}>Sign out</button>
             </>
           ) : (
@@ -223,20 +254,23 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         {page === "about" ? (
           <section className="info-page about-page">
             <div className="info-page-hero">
-              <span className="landing-section-eyebrow">About La Grâce Apartments</span>
+              <span className="landing-section-eyebrow">About WEST WIND APARTMENT</span>
               <h1>A welcoming place to feel <em>at home.</em></h1>
-              <p>La Grâce Apartments is a residential community in Kibagabaga, Kigali, created around comfortable spaces and a welcoming everyday experience.</p>
+              <p>WEST WIND APARTMENT is a residential community in Kibagabaga, Kigali, created around comfortable spaces and a welcoming everyday experience.</p>
             </div>
+            <figure className="info-page-feature-image">
+              <img src={apartmentDiningRoom} alt="Bright dining and living space at WEST WIND APARTMENT" />
+            </figure>
             <div className="about-story">
               <div>
                 <span className="landing-section-eyebrow">Our approach</span>
                 <h2>Thoughtful living, with care in the details.</h2>
               </div>
-              <p>We believe a home should feel comfortable, cared for, and easy to settle into. La Grâce brings together thoughtfully arranged apartments, attentive management, and a community atmosphere that feels welcoming from the start.</p>
+              <p>We believe a home should feel comfortable, cared for, and easy to settle into. WEST WIND APARTMENT brings together thoughtfully arranged apartments, attentive management, and a community atmosphere that feels welcoming from the start.</p>
             </div>
             <div className="about-pillars">
               <article><span>01</span><h3>Comfort</h3><p>Spaces designed to support the routines and moments of everyday life.</p></article>
-              <article><span>02</span><h3>Care</h3><p>A considerate residential experience for people who call La Grâce home.</p></article>
+              <article><span>02</span><h3>Care</h3><p>A considerate residential experience for people who call WEST WIND APARTMENT home.</p></article>
               <article><span>03</span><h3>Community</h3><p>A welcoming place to settle in and make your own.</p></article>
             </div>
             <a className="landing-cta about-contact-link" href="/contact" onClick={(event) => { event.preventDefault(); navigateFromMenu("/contact"); }}>
@@ -246,15 +280,18 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         ) : page === "contact" ? (
           <section className="info-page contact-page">
             <div className="info-page-hero">
-              <span className="landing-section-eyebrow">Contact La Grâce</span>
+              <span className="landing-section-eyebrow">Contact WEST WIND APARTMENT</span>
               <h1>Let’s start a <em>conversation.</em></h1>
-              <p>Have a question about La Grâce Apartments? Call us or find our location in Kibagabaga, Kigali.</p>
+              <p>Have a question about WEST WIND APARTMENT? Call us or find our location in Kibagabaga, Kigali.</p>
             </div>
+            <figure className="info-page-feature-image contact-feature-image">
+              <img src={apartmentDiningRoom} alt="Interior at WEST WIND APARTMENT" />
+            </figure>
             <div className="contact-layout">
               <div className="contact-details">
                 <a className="contact-card" href="tel:+250788679290">
                   <span className="contact-card-icon"><Phone size={20} /></span>
-                  <span><small>Call us</small><strong>0788679290</strong><em>Tap to call La Grâce Apartments</em></span>
+                  <span><small>Call us</small><strong>0788679290</strong><em>Tap to call WEST WIND APARTMENT</em></span>
                   <ArrowRight size={17} />
                 </a>
                 <a
@@ -325,22 +362,22 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         <section
           className="landing-hero"
           id="welcome"
-          aria-label="Welcome to La Grâce Apartments"
+          aria-label="Welcome to WEST WIND APARTMENT"
         >
           <div className="landing-hero-copy">
-            <span className="landing-eyebrow"><span /> Welcome to La Grâce</span>
+            <span className="landing-eyebrow"><span /> Welcome to WEST WIND APARTMENT</span>
             <h1>Find your place<br />to feel at <em>home.</em></h1>
             <p>Thoughtful apartments, welcoming spaces, and attentive living in a community made for every day.</p>
             {user?.role === "resident" ? (
               <p className="landing-notice">Signed in as {user.full_name}. Owner dashboard access is restricted.</p>
             ) : notice ? <p className="landing-notice">{notice}</p> : null}
             <div className="landing-hero-actions">
-              <button className="landing-cta" onClick={() => onNavigate(user?.role === "owner" ? "/dashboard" : "/signup")}>
-                {user?.role === "owner" ? "Open dashboard" : "Become a resident"} <ArrowRight size={16} />
+              <button className="landing-cta" onClick={() => onNavigate(accountPath)}>
+                {accountActionLabel} <ArrowRight size={16} />
               </button>
               <a className="landing-gallery-link" href="#gallery">Explore the property <ArrowRight size={15} /></a>
             </div>
-            <div className="landing-location"><MapPin size={14} /><span>La Grâce Apartments</span></div>
+            <div className="landing-location"><MapPin size={14} /><span>WEST WIND APARTMENT</span></div>
           </div>
 
           <div className="landing-hero-visual" role="group" aria-roledescription="carousel" aria-label="Property media carousel">
@@ -391,7 +428,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
             ) : (
               <div className="landing-image-placeholder">
                 <Building2 size={54} />
-                <span>Welcome to La Grâce</span>
+                <span>Welcome to WEST WIND APARTMENT</span>
               </div>
             )}
           </div>
@@ -405,7 +442,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
               <span className="landing-section-eyebrow">A considered way to live</span>
               <h2>Comfort, community,<br />and care in every detail.</h2>
             </div>
-            <p>La Grâce brings warm interiors and a dependable residential experience together in one welcoming place.</p>
+            <p>WEST WIND APARTMENT brings warm interiors and a dependable residential experience together in one welcoming place.</p>
           </div>
           <div className="landing-feature-grid">
             <article><span>01</span><h3>Comfortable spaces</h3><p>Thoughtfully arranged homes designed for everyday living.</p></article>
@@ -417,7 +454,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         <section className="landing-gallery" id="gallery">
           <div className="landing-section-heading">
             <div>
-              <span className="landing-section-eyebrow">Inside La Grâce</span>
+              <span className="landing-section-eyebrow">Inside WEST WIND APARTMENT</span>
               <h2>Property photos.</h2>
             </div>
             <p>Browse photos of the apartments and shared spaces.</p>
@@ -455,10 +492,10 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
           <div className="landing-section-heading">
             <div>
               <span className="landing-section-eyebrow">Take a closer look</span>
-              <h2>{videos.content.length ? "Property videos." : "More to discover at La Grâce."}</h2>
+              <h2>{videos.content.length ? "Property videos." : "More to discover at WEST WIND APARTMENT."}</h2>
             </div>
             <p>{videos.content.length
-              ? "Watch videos featuring La Grâce and its living spaces."
+              ? "Watch videos featuring WEST WIND APARTMENT and its living spaces."
               : "Explore the apartment photos and imagine your next chapter in a welcoming community."}</p>
           </div>
           <div className="landing-image-group">
@@ -466,7 +503,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
               <h3>{videos.content.length ? "Thoughtfully made for living" : "A place to feel at home"}</h3>
               <span>{videos.content.length
                 ? `${String(videos.content.length).padStart(2, "0")} ${videos.content.length === 1 ? "video" : "videos"}`
-                : "LA GRÂCE APARTMENTS"}</span>
+                : "WEST WIND APARTMENT"}</span>
             </div>
             {videos.content.length ? (
               <div className="landing-image-grid">
@@ -493,12 +530,12 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
                 <div className="landing-video-invite-copy">
                   <span>YOUR NEXT CHAPTER</span>
                   <h4>Picture a place that feels like yours.</h4>
-                  <p>Take a look through our apartment photos, explore the spaces, and discover La Grâce.</p>
+                  <p>Take a look through our apartment photos, explore the spaces, and discover WEST WIND APARTMENT.</p>
                 </div>
                 <div className="landing-video-invite-actions">
                   <a href="#gallery">Browse apartment photos <ArrowRight size={15} /></a>
-                  <button onClick={() => onNavigate(user?.role === "owner" ? "/dashboard" : "/signup")}>
-                    {user?.role === "owner" ? "Open dashboard" : "Become a resident"} <ArrowRight size={15} />
+                  <button onClick={() => onNavigate(accountPath)}>
+                    {accountActionLabel} <ArrowRight size={15} />
                   </button>
                 </div>
               </div>
@@ -518,17 +555,17 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
           </div>
           <button
             className="landing-footer-action"
-            onClick={() => onNavigate(user?.role === "owner" ? "/dashboard" : "/signup")}
+            onClick={() => onNavigate(accountPath)}
           >
-            {user?.role === "owner" ? "Open dashboard" : "Become a resident"}
+            {accountActionLabel}
             <ArrowRight size={16} />
           </button>
         </div>
 
         <div className="landing-footer-main">
-          <a className="landing-footer-brand" href="/" onClick={(event) => { event.preventDefault(); navigateFromMenu("/"); }} aria-label="La Grâce Apartments, back to home">
-            <img src={apartmentLogo} alt="" />
-            <span><strong>La Grâce</strong><small>APARTMENTS</small></span>
+          <a className="landing-footer-brand" href="/" onClick={(event) => { event.preventDefault(); navigateFromMenu("/"); }} aria-label="WEST WIND APARTMENT, back to home">
+            <Building2 size={22} />
+            <span><strong>WEST WIND APARTMENT</strong></span>
           </a>
           <p>Comfortable spaces, attentive care, and a community made for everyday living.</p>
           <nav className="landing-footer-nav" aria-label="Footer navigation">
@@ -546,7 +583,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         </div>
 
         <div className="landing-footer-bottom">
-          <span>© {new Date().getFullYear()} La Grâce Apartments. All rights reserved.</span>
+          <span>© {new Date().getFullYear()} WEST WIND APARTMENT. All rights reserved.</span>
           {page === "home" ? (
             <a href="#welcome">Back to top <span aria-hidden="true">↑</span></a>
           ) : (

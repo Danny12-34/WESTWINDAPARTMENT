@@ -3,6 +3,9 @@ import { Building2 } from "lucide-react";
 import AuthPage from "./AuthPage.jsx";
 import LandingPage from "./LandingPage.jsx";
 import OwnerDashboard from "./OwnerDashboard.jsx";
+import PasswordRecoveryPage from "./PasswordRecoveryPage.jsx";
+import TenantRegistrationPage from "./TenantRegistrationPage.jsx";
+import TenantDetailsPage from "./TenantDetailsPage.jsx";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -75,13 +78,39 @@ function App() {
     return (
       <main className="auth-page auth-loading">
         <div className="spinner" />
-        <span>Loading La Grâce Apartments...</span>
+        <span>Loading WEST WIND APARTMENT...</span>
       </main>
     );
   }
 
   if (path === "/dashboard" && user?.role === "owner") {
-    return <OwnerDashboard user={user} onSignOut={handleSignOut} />;
+    return <OwnerDashboard user={user} onNavigate={navigate} onSignOut={handleSignOut} />;
+  }
+
+  const tenantDetailsMatch = /^\/tenant-details\/([1-9]\d*)$/.exec(path);
+  if (tenantDetailsMatch && user?.role === "owner") {
+    return (
+      <TenantDetailsPage
+        tenantId={tenantDetailsMatch[1]}
+        user={user}
+        onNavigate={navigate}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  if (path === "/tenant-registration" && user) {
+    return (
+      <TenantRegistrationPage
+        user={user}
+        onNavigate={navigate}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  if (path === "/forgot-password") {
+    return <PasswordRecoveryPage onNavigate={navigate} />;
   }
 
   if (path === "/login" || path === "/signup") {
@@ -105,7 +134,11 @@ function App() {
       <LandingPage
         page={path === "/about" ? "about" : path === "/contact" ? "contact" : "home"}
         user={user}
-        notice={path === "/dashboard" ? "Owner access is required to open the management dashboard." : ""}
+        notice={
+          path === "/dashboard" || path.startsWith("/tenant-details/")
+            ? "Owner access is required to open the management dashboard."
+            : ""
+        }
         onNavigate={navigate}
         onSignOut={handleSignOut}
       />
