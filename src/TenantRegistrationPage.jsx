@@ -128,13 +128,13 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
     }
   }
 
-  const backPath = isOwner ? "/dashboard" : "/";
+  const backPath = isOwner ? "/dashboard" : "/resident-dashboard";
 
   return (
     <main className="auth-page tenant-registration-page">
       <section className="auth-card tenant-registration-card">
         <button className="auth-back" type="button" onClick={() => onNavigate(backPath)}>
-          <ArrowLeft size={16} /> {isOwner ? "Back to dashboard" : "Back to home"}
+          <ArrowLeft size={16} /> Back to dashboard
         </button>
         <a
           className="auth-brand"
@@ -168,7 +168,7 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
             <span>{existingTenant.apartment_name} · Unit #{existingTenant.apartment_id}</span>
             <span>Total amount: {Number(existingTenant.total_amount).toLocaleString()}</span>
             <button className="primary-button" type="button" onClick={() => onNavigate(backPath)}>
-              {isOwner ? "Return to dashboard" : "Return home"}
+              Return to dashboard
             </button>
           </div>
         ) : (

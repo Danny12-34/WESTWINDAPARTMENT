@@ -43,11 +43,11 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
           <span><strong>WEST WIND APARTMENT</strong></span>
         </a>
         <div className="auth-heading">
-          <span className="landing-eyebrow">{isSignup ? "JOIN WEST WIND APARTMENT" : "OWNER ACCESS"}</span>
+          <span className="landing-eyebrow">{isSignup ? "JOIN WEST WIND APARTMENT" : "ACCOUNT ACCESS"}</span>
           <h1>{isSignup ? "Create your account" : "Welcome back"}</h1>
-          <p>{isSignup ? "Create an account to get started." : "Sign in to manage WEST WIND APARTMENT."}</p>
+          <p>{isSignup ? "Create an account to get started." : "Sign in to access your resident or owner account."}</p>
         </div>
-        {isSignup && <div className="auth-owner-note">The first account created becomes the property Owner. Later signups do not receive dashboard access.</div>}
+        {isSignup && <div className="auth-owner-note">The first account created becomes the property Owner. Later accounts receive resident access and a personal resident dashboard.</div>}
         <form className="auth-form" onSubmit={submit}>
           {isSignup && (
             <label className="form-field">

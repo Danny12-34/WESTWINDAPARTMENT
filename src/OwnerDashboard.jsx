@@ -6,15 +6,15 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
-  Copy,
   DoorOpen,
   Eye,
+  FileDown,
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquare,
   Images,
-  KeyRound,
   Pencil,
   Plus,
   Search,
@@ -26,6 +26,12 @@ import {
   X,
 } from "lucide-react";
 import ImageManager from "./ImageManager.jsx";
+import ResidentOwnerChat from "./ResidentOwnerChat.jsx";
+import {
+  getApartmentIncomeData,
+  getStayProgress,
+  OwnerVisualizations,
+} from "./DashboardVisualizations.jsx";
 import apartmentDiningRoom from "./assets/DINING.jpeg";
 import { formatTenantDate } from "./tenantUtils.js";
 
@@ -48,6 +54,299 @@ function formatFloor(floor) {
   return `${floor}th floor`;
 }
 
+function formatReportAmount(value) {
+  return Number(value || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+async function createOwnerPortfolioReport(apartments, tenants) {
+  const { jsPDF } = await import("jspdf");
+  const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 14;
+  const today = new Date().toISOString().slice(0, 10);
+  const generatedAt = new Date().toLocaleString();
+  const unitIncome = getApartmentIncomeData(apartments, tenants);
+  const currentRent = unitIncome.reduce((sum, unit) => sum + unit.currentRent, 0);
+  const upcomingRent = unitIncome.reduce((sum, unit) => sum + unit.upcomingRent, 0);
+  const deposits = tenants.reduce((sum, tenant) => sum + (Number(tenant.security_deposit) || 0), 0);
+  const stayCounts = tenants.reduce((counts, tenant) => {
+    const { status } = getStayProgress(tenant.arrival_date, tenant.departure_date);
+    if (status === "In progress") counts.current += 1;
+    else if (status === "Upcoming") counts.upcoming += 1;
+    else if (status === "Completed") counts.completed += 1;
+    else counts.unavailable += 1;
+    return counts;
+  }, { current: 0, upcoming: 0, completed: 0, unavailable: 0 });
+
+  function drawPageHeading(title, subtitle) {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(17);
+    pdf.setTextColor(43, 76, 52);
+    pdf.text(title, margin, 17);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor(105, 119, 108);
+    pdf.text(subtitle, margin, 24);
+    pdf.setDrawColor(220, 229, 220);
+    pdf.line(margin, 29, pageWidth - margin, 29);
+  }
+
+  function drawTableHeader(labels, xPositions, y) {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(79, 99, 82);
+    labels.forEach((label, index) => pdf.text(label, xPositions[index], y));
+    pdf.setDrawColor(220, 229, 220);
+    pdf.line(margin, y + 2, pageWidth - margin, y + 2);
+    pdf.setFont("helvetica", "normal");
+    pdf.setTextColor(56, 67, 58);
+  }
+
+  pdf.setFillColor(43, 76, 52);
+  pdf.rect(0, 0, pageWidth, 34, "F");
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(20);
+  pdf.setTextColor(255, 255, 255);
+  pdf.text("Owner Portfolio Report", margin, 16);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(226, 237, 228);
+  pdf.text(`Generated ${generatedAt}`, margin, 24);
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(11);
+  pdf.setTextColor(43, 76, 52);
+  pdf.text("Portfolio summary", margin, 47);
+  const summaryItems = [
+    ["Apartment units", apartments.length],
+    ["Resident records", tenants.length],
+    ["Current recorded rent / month", formatReportAmount(currentRent)],
+    ["Upcoming recorded rent / month", formatReportAmount(upcomingRent)],
+  ];
+  const cardGap = 5;
+  const cardWidth = (pageWidth - margin * 2 - cardGap * 3) / 4;
+  summaryItems.forEach(([label, value], index) => {
+    const x = margin + index * (cardWidth + cardGap);
+    pdf.setDrawColor(224, 232, 224);
+    pdf.setFillColor(249, 251, 249);
+    pdf.roundedRect(x, 53, cardWidth, 26, 2, 2, "FD");
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(112, 126, 115);
+    pdf.text(label, x + 4, 61);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(11);
+    pdf.setTextColor(49, 93, 61);
+    pdf.text(String(value), x + 4, 72);
+  });
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(9);
+  pdf.setTextColor(55, 74, 59);
+  pdf.text("Resident stay-date overview", margin, 94);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(91, 107, 95);
+  pdf.text(
+    `In stay dates: ${stayCounts.current}   Upcoming: ${stayCounts.upcoming}   Completed: ${stayCounts.completed}   Dates unavailable: ${stayCounts.unavailable}`,
+    margin,
+    101,
+  );
+  pdf.text(`Security deposits recorded: ${formatReportAmount(deposits)}`, margin, 108);
+  pdf.setFontSize(8);
+  pdf.setTextColor(125, 91, 43);
+  const disclaimer = "Important: This report summarizes rent and deposit amounts recorded in resident records. The system does not track payments collected, so these figures are not proof of income received.";
+  pdf.text(pdf.splitTextToSize(disclaimer, pageWidth - margin * 2), margin, 123);
+
+  pdf.addPage();
+  drawPageHeading(
+    "Recorded rent by apartment unit",
+    `Based on resident stay dates as of ${today}; gray bars have unavailable dates. This is not a payment history.`,
+  );
+  const unitColumns = {
+    name: margin,
+    currentBar: 72,
+    currentValue: 108,
+    futureBar: 137,
+    futureValue: 173,
+    undatedBar: 202,
+    undatedValue: 238,
+  };
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(7);
+  pdf.setTextColor(79, 99, 82);
+  pdf.text("APARTMENT UNIT", unitColumns.name, 37);
+  pdf.text("IN STAY DATES", unitColumns.currentBar, 37);
+  pdf.text("UPCOMING", unitColumns.futureBar, 37);
+  pdf.text("NO DATES", unitColumns.undatedBar, 37);
+  let graphY = 44;
+  const maxRent = unitIncome.reduce(
+    (maximum, unit) => Math.max(maximum, unit.currentRent, unit.upcomingRent, unit.undatedRent),
+    0,
+  );
+  const graphBarWidth = 35;
+  const graphRow = (unit) => {
+    const label = `#${unit.apartment.apartment_id} ${unit.apartment.apartment_name}`;
+    const labelLines = pdf.splitTextToSize(label, 62);
+    const rowHeight = Math.max(8, labelLines.length * 3.2 + 2);
+    if (graphY + rowHeight > pageHeight - 13) {
+      pdf.addPage();
+      drawPageHeading(
+        "Recorded rent by apartment unit",
+        `Based on resident stay dates as of ${today}; gray bars have unavailable dates.`,
+      );
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(7);
+      pdf.setTextColor(79, 99, 82);
+      pdf.text("APARTMENT UNIT", unitColumns.name, 37);
+      pdf.text("IN STAY DATES", unitColumns.currentBar, 37);
+      pdf.text("UPCOMING", unitColumns.futureBar, 37);
+      pdf.text("NO DATES", unitColumns.undatedBar, 37);
+      graphY = 44;
+    }
+
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(56, 67, 58);
+    pdf.text(labelLines, unitColumns.name, graphY + 2.5);
+    const currentWidth = maxRent > 0 ? (unit.currentRent / maxRent) * graphBarWidth : 0;
+    const upcomingWidth = maxRent > 0 ? (unit.upcomingRent / maxRent) * graphBarWidth : 0;
+    pdf.setFillColor(235, 241, 235);
+    pdf.roundedRect(unitColumns.currentBar, graphY, graphBarWidth, 3.2, 1, 1, "F");
+    if (currentWidth > 0) {
+      pdf.setFillColor(57, 116, 76);
+      pdf.roundedRect(unitColumns.currentBar, graphY, currentWidth, 3.2, 1, 1, "F");
+    }
+    pdf.setFillColor(235, 241, 235);
+    pdf.roundedRect(unitColumns.futureBar, graphY, graphBarWidth, 3.2, 1, 1, "F");
+    if (upcomingWidth > 0) {
+      pdf.setFillColor(211, 168, 94);
+      pdf.roundedRect(unitColumns.futureBar, graphY, upcomingWidth, 3.2, 1, 1, "F");
+    }
+    const undatedWidth = maxRent > 0 ? (unit.undatedRent / maxRent) * graphBarWidth : 0;
+    pdf.setFillColor(235, 241, 235);
+    pdf.roundedRect(unitColumns.undatedBar, graphY, graphBarWidth, 3.2, 1, 1, "F");
+    if (undatedWidth > 0) {
+      pdf.setFillColor(170, 184, 173);
+      pdf.roundedRect(unitColumns.undatedBar, graphY, undatedWidth, 3.2, 1, 1, "F");
+    }
+    pdf.setFontSize(7);
+    pdf.setTextColor(56, 67, 58);
+    pdf.text(formatReportAmount(unit.currentRent), unitColumns.currentValue + 24, graphY + 2.7, { align: "right" });
+    pdf.text(formatReportAmount(unit.upcomingRent), unitColumns.futureValue + 24, graphY + 2.7, { align: "right" });
+    pdf.text(formatReportAmount(unit.undatedRent), unitColumns.undatedValue + 24, graphY + 2.7, { align: "right" });
+    pdf.setDrawColor(239, 243, 239);
+    pdf.line(margin, graphY + rowHeight - 1, pageWidth - margin, graphY + rowHeight - 1);
+    graphY += rowHeight;
+  };
+  if (unitIncome.length) unitIncome.forEach(graphRow);
+  else {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(105, 119, 108);
+    pdf.text("No apartment units are recorded.", margin, 48);
+  }
+
+  pdf.addPage();
+  drawPageHeading("Apartment unit report", "Unit inventory and recorded rent breakdown.");
+  const inventoryXs = [margin, 76, 96, 122, 141, 160, 191, 222, 254];
+  const inventoryLabels = ["UNIT", "ROOMS", "TYPE", "FLOOR", "RECORDS", "CURRENT RENT", "UPCOMING RENT", "NO-DATE RENT", "DEPOSIT"];
+  let inventoryY = 39;
+  drawTableHeader(inventoryLabels, inventoryXs, inventoryY);
+  inventoryY += 7;
+  unitIncome.forEach((unit) => {
+    const apartment = unit.apartment;
+    const nameLines = pdf.splitTextToSize(`#${apartment.apartment_id} ${apartment.apartment_name}`, 58);
+    const rowHeight = Math.max(7, nameLines.length * 3.2 + 2);
+    if (inventoryY + rowHeight > pageHeight - 13) {
+      pdf.addPage();
+      drawPageHeading("Apartment unit report (continued)", "Unit inventory and recorded rent breakdown.");
+      inventoryY = 39;
+      drawTableHeader(inventoryLabels, inventoryXs, inventoryY);
+      inventoryY += 7;
+    }
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(56, 67, 58);
+    pdf.text(nameLines, inventoryXs[0], inventoryY + 2.5);
+    pdf.text(String(apartment.apartment_rooms), inventoryXs[1], inventoryY + 2.5);
+    pdf.text(String(apartment.type), inventoryXs[2], inventoryY + 2.5);
+    pdf.text(formatFloor(apartment.floor), inventoryXs[3], inventoryY + 2.5);
+    pdf.text(String(unit.tenantRecords), inventoryXs[4], inventoryY + 2.5);
+    pdf.text(formatReportAmount(unit.currentRent), inventoryXs[5] + 27, inventoryY + 2.5, { align: "right" });
+    pdf.text(formatReportAmount(unit.upcomingRent), inventoryXs[6] + 27, inventoryY + 2.5, { align: "right" });
+    pdf.text(formatReportAmount(unit.undatedRent), inventoryXs[7] + 27, inventoryY + 2.5, { align: "right" });
+    pdf.text(formatReportAmount(unit.securityDeposit), inventoryXs[8] + 27, inventoryY + 2.5, { align: "right" });
+    pdf.setDrawColor(239, 243, 239);
+    pdf.line(margin, inventoryY + rowHeight - 1, pageWidth - margin, inventoryY + rowHeight - 1);
+    inventoryY += rowHeight;
+  });
+  if (!unitIncome.length) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(105, 119, 108);
+    pdf.text("No apartment units are recorded.", margin, 49);
+  }
+
+  pdf.addPage();
+  drawPageHeading("Resident charge and stay report", "Recorded resident details; amounts do not indicate payment.");
+  const residentXs = [margin, 70, 139, 201, 231, 264];
+  const residentLabels = ["RESIDENT", "APARTMENT UNIT", "STAY DATES", "RENT / MONTH", "DEPOSIT", "TOTAL"];
+  let residentY = 39;
+  drawTableHeader(residentLabels, residentXs, residentY);
+  residentY += 7;
+  tenants.forEach((tenant) => {
+    const unitLabel = `#${tenant.apartment_id} ${tenant.apartment_name}`;
+    const nameLines = pdf.splitTextToSize(tenant.full_name, 50);
+    const unitLines = pdf.splitTextToSize(unitLabel, 62);
+    const stayLines = pdf.splitTextToSize(
+      `${formatTenantDate(tenant.arrival_date)} - ${formatTenantDate(tenant.departure_date)}`,
+      56,
+    );
+    const rowHeight = Math.max(7, Math.max(nameLines.length, unitLines.length, stayLines.length) * 3.2 + 2);
+    if (residentY + rowHeight > pageHeight - 13) {
+      pdf.addPage();
+      drawPageHeading("Resident charge and stay report (continued)", "Recorded resident details; amounts do not indicate payment.");
+      residentY = 39;
+      drawTableHeader(residentLabels, residentXs, residentY);
+      residentY += 7;
+    }
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(56, 67, 58);
+    pdf.text(nameLines, residentXs[0], residentY + 2.5);
+    pdf.text(unitLines, residentXs[1], residentY + 2.5);
+    pdf.text(stayLines, residentXs[2], residentY + 2.5);
+    pdf.text(formatReportAmount(tenant.rent_amount), residentXs[3] + 25, residentY + 2.5, { align: "right" });
+    pdf.text(formatReportAmount(tenant.security_deposit), residentXs[4] + 25, residentY + 2.5, { align: "right" });
+    pdf.text(formatReportAmount(tenant.total_amount), residentXs[5] + 18, residentY + 2.5, { align: "right" });
+    pdf.setDrawColor(239, 243, 239);
+    pdf.line(margin, residentY + rowHeight - 1, pageWidth - margin, residentY + rowHeight - 1);
+    residentY += rowHeight;
+  });
+  if (!tenants.length) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(105, 119, 108);
+    pdf.text("No resident records are linked to apartment units.", margin, 49);
+  }
+
+  const pageCount = pdf.getNumberOfPages();
+  for (let page = 1; page <= pageCount; page += 1) {
+    pdf.setPage(page);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(125, 139, 127);
+    pdf.text("Recorded amounts only; payments collected are not tracked.", margin, pageHeight - 7);
+    pdf.text(`Page ${page} of ${pageCount}`, pageWidth - margin, pageHeight - 7, { align: "right" });
+  }
+  pdf.save(`owner-portfolio-report-${today}.pdf`);
+}
+
 function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const [apartments, setApartments] = useState([]);
   const [tenants, setTenants] = useState([]);
@@ -63,9 +362,10 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const [usersNotice, setUsersNotice] = useState("");
   const [userSearch, setUserSearch] = useState("");
   const [userActionId, setUserActionId] = useState("");
-  const [recoveryCodeDialog, setRecoveryCodeDialog] = useState(null);
-  const [recoveryCodeCopied, setRecoveryCodeCopied] = useState(false);
-  const [recoveryCodeCopyError, setRecoveryCodeCopyError] = useState("");
+  const [passwordResetRequests, setPasswordResetRequests] = useState([]);
+  const [passwordResetRequestsLoading, setPasswordResetRequestsLoading] = useState(true);
+  const [passwordResetRequestsError, setPasswordResetRequestsError] = useState("");
+  const [passwordResetRequestActionId, setPasswordResetRequestActionId] = useState("");
   const [replyDrafts, setReplyDrafts] = useState({});
   const [savingReplyId, setSavingReplyId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -79,6 +379,20 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const [saving, setSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [imageManagerOpen, setImageManagerOpen] = useState(false);
+  const [portfolioReportLoading, setPortfolioReportLoading] = useState(false);
+  const [portfolioReportError, setPortfolioReportError] = useState("");
+
+  async function downloadPortfolioReport() {
+    setPortfolioReportLoading(true);
+    setPortfolioReportError("");
+    try {
+      await createOwnerPortfolioReport(apartments, tenants);
+    } catch (reportError) {
+      setPortfolioReportError(reportError.message || "Could not create the portfolio report.");
+    } finally {
+      setPortfolioReportLoading(false);
+    }
+  }
 
   async function loadApartments() {
     setLoading(true);
@@ -129,7 +443,10 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
     loadApartments();
     loadContactMessages();
     loadUsers();
+    loadPasswordResetRequests();
     loadTenants();
+    const refreshRequests = window.setInterval(loadPasswordResetRequests, 30000);
+    return () => window.clearInterval(refreshRequests);
   }, []);
 
   async function loadUsers() {
@@ -144,6 +461,21 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
       setUsersError(loadError.message || "Could not load users.");
     } finally {
       setUsersLoading(false);
+    }
+  }
+
+  async function loadPasswordResetRequests() {
+    setPasswordResetRequestsLoading(true);
+    setPasswordResetRequestsError("");
+    try {
+      const response = await fetch(`${API_URL}/password-reset-requests`, { credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load password reset requests.");
+      setPasswordResetRequests(data);
+    } catch (loadError) {
+      setPasswordResetRequestsError(loadError.message || "Could not load password reset requests.");
+    } finally {
+      setPasswordResetRequestsLoading(false);
     }
   }
 
@@ -233,46 +565,40 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
     }
   }
 
-  async function issueUserRecoveryCode(account) {
-    if (!window.confirm(`Verify ${account.full_name}'s identity before issuing a recovery code. Continue?`)) {
+  async function updatePasswordResetRequest(resetRequest, status) {
+    const action = status === "approved" ? "approve" : "reject";
+    const confirmation = status === "approved"
+      ? `Approve ${resetRequest.full_name}'s request? Verify the resident's identity before approving.`
+      : `Reject the password reset request from ${resetRequest.full_name}?`;
+    if (!window.confirm(confirmation)) {
       return;
     }
 
-    setUserActionId(String(account.user_id));
-    setUsersError("");
+    setPasswordResetRequestActionId(String(resetRequest.request_id));
+    setPasswordResetRequestsError("");
     setUsersNotice("");
-    setRecoveryCodeCopied(false);
-    setRecoveryCodeCopyError("");
     try {
-      const response = await fetch(
-        `${API_URL}/users/${account.user_id}/password-recovery-code`,
-        { method: "POST", credentials: "include" },
-      );
+      const response = await fetch(`${API_URL}/password-reset-requests/${resetRequest.request_id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not issue a recovery code.");
-      setRecoveryCodeDialog(data);
-    } catch (issueError) {
-      setUsersError(issueError.message || "Could not issue a recovery code.");
+      if (!response.ok) throw new Error(data.error || `Could not ${action} this request.`);
+      setPasswordResetRequests((current) =>
+        current.filter((item) => String(item.request_id) !== String(resetRequest.request_id)),
+      );
+      setUsersNotice(
+        status === "approved"
+          ? `${resetRequest.full_name} can now reset their password in the browser where they submitted the request.`
+          : `Rejected the password reset request from ${resetRequest.full_name}.`,
+      );
+    } catch (actionError) {
+      setPasswordResetRequestsError(actionError.message || `Could not ${action} this request.`);
     } finally {
-      setUserActionId("");
+      setPasswordResetRequestActionId("");
     }
-  }
-
-  async function copyRecoveryCode() {
-    if (!recoveryCodeDialog) return;
-    setRecoveryCodeCopyError("");
-    try {
-      await navigator.clipboard.writeText(recoveryCodeDialog.recovery_code);
-      setRecoveryCodeCopied(true);
-    } catch {
-      setRecoveryCodeCopyError("Could not copy automatically. Select and copy the code above.");
-    }
-  }
-
-  function closeRecoveryCodeDialog() {
-    setRecoveryCodeDialog(null);
-    setRecoveryCodeCopied(false);
-    setRecoveryCodeCopyError("");
   }
 
   function openCreateModal() {
@@ -411,7 +737,10 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
             <Users size={18} /> <span>Tenants</span><span className="nav-count">{tenants.length}</span>
           </a>
           <a className="nav-link" href="#messages" onClick={() => setMobileNavOpen(false)}>
-            <MessageSquare size={18} /> <span>Messages</span><span className="nav-count">{contactMessages.length}</span>
+            <MessageSquare size={18} /> <span>Contact inbox</span><span className="nav-count">{contactMessages.length}</span>
+          </a>
+          <a className="nav-link" href="#resident-chat" onClick={() => setMobileNavOpen(false)}>
+            <MessageCircle size={18} /> <span>Resident chats</span>
           </a>
           <a className="nav-link" href="#users" onClick={() => setMobileNavOpen(false)}>
             <Users size={18} /> <span>Users</span><span className="nav-count">{users.length}</span>
@@ -485,6 +814,29 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
               <span className="stat-accent accent-furnished" />
             </article>
           </section>
+
+          {!loading && !error && !tenantsLoading && !tenantsError && apartments.length > 0 && (
+            <section className="listing-section owner-analytics-section" aria-label="Tenant and financial visualizations">
+              <div className="section-heading">
+                <div>
+                  <div className="section-kicker">PORTFOLIO OVERVIEW</div>
+                  <h2>Unit income &amp; resident insights</h2>
+                  <p>Recorded rent by unit and resident stay dates, not payment collections.</p>
+                </div>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={downloadPortfolioReport}
+                  disabled={portfolioReportLoading || tenantsLoading || loading}
+                >
+                  <FileDown size={16} />
+                  {portfolioReportLoading ? "Preparing report..." : "Download portfolio report"}
+                </button>
+              </div>
+              {portfolioReportError && <div className="alert error-alert" role="alert">{portfolioReportError}</div>}
+              <OwnerVisualizations apartments={apartments} tenants={tenants} />
+            </section>
+          )}
 
           <section className="listing-section">
             <div className="section-heading">
@@ -683,6 +1035,77 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
             )}
             {usersNotice && <div className="message-notice" role="status">{usersNotice}</div>}
 
+            <div className="password-reset-requests">
+              <div className="section-heading">
+                <div>
+                  <div className="section-kicker">ACCOUNT ACCESS</div>
+                  <h3>Password reset requests <span className="heading-count">{passwordResetRequests.length}</span></h3>
+                  <p>Approve a resident's request to let them reset their password in the same browser.</p>
+                </div>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={loadPasswordResetRequests}
+                  disabled={passwordResetRequestsLoading}
+                >
+                  {passwordResetRequestsLoading ? "Refreshing..." : "Refresh"}
+                </button>
+              </div>
+              {passwordResetRequestsError && (
+                <div className="alert error-alert" role="alert">
+                  <span>{passwordResetRequestsError}</span>
+                  <button onClick={loadPasswordResetRequests}>Try again</button>
+                </div>
+              )}
+              {passwordResetRequestsLoading ? (
+                <div className="empty-state"><div className="spinner" />Loading password reset requests...</div>
+              ) : passwordResetRequests.length ? (
+                <div className="table-card">
+                  <div className="table-scroll">
+                    <table className="user-table">
+                      <thead>
+                        <tr><th>RESIDENT</th><th>EMAIL</th><th>REQUESTED</th><th className="actions-heading">ACTIONS</th></tr>
+                      </thead>
+                      <tbody>
+                        {passwordResetRequests.map((resetRequest) => {
+                          const isBusy = passwordResetRequestActionId === String(resetRequest.request_id);
+                          return (
+                            <tr key={resetRequest.request_id}>
+                              <td><div className="user-name-cell"><strong>{resetRequest.full_name}</strong><small>Account #{resetRequest.user_id}</small></div></td>
+                              <td>{resetRequest.email}</td>
+                              <td>{new Date(resetRequest.created_at).toLocaleString()}</td>
+                              <td className="user-actions-cell">
+                                <div className="user-table-actions">
+                                  <button
+                                    className="secondary-button"
+                                    type="button"
+                                    disabled={Boolean(passwordResetRequestActionId)}
+                                    onClick={() => updatePasswordResetRequest(resetRequest, "approved")}
+                                  >
+                                    <Check size={14} /> {isBusy ? "Working..." : "Approve"}
+                                  </button>
+                                  <button
+                                    className="user-delete-button"
+                                    type="button"
+                                    disabled={Boolean(passwordResetRequestActionId)}
+                                    onClick={() => updatePasswordResetRequest(resetRequest, "rejected")}
+                                  >
+                                    <X size={14} /> Reject
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="empty-state">There are no pending password reset requests.</div>
+              )}
+            </div>
+
             {usersLoading ? (
               <div className="empty-state"><div className="spinner" />Loading users...</div>
             ) : filteredUsers.length ? (
@@ -716,17 +1139,6 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
                             <td>{new Date(account.created_at).toLocaleDateString()}</td>
                             <td className="user-actions-cell">
                               <div className="user-table-actions">
-                                {account.role === "resident" && (
-                                  <button
-                                    className="secondary-button user-recovery-button"
-                                    type="button"
-                                    disabled={Boolean(userActionId)}
-                                    onClick={() => issueUserRecoveryCode(account)}
-                                    aria-label={`Issue a recovery code for ${account.full_name}`}
-                                  >
-                                    <KeyRound size={14} /> {isBusy ? "Generating..." : "Recovery code"}
-                                  </button>
-                                )}
                               <button
                                 className="user-delete-button"
                                 type="button"
@@ -752,6 +1164,13 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
                 <span>{users.length ? "Try another name, email, or ID." : "User accounts will appear here."}</span>
               </div>
             )}
+          </section>
+
+          <section className="listing-section">
+            <ResidentOwnerChat
+              user={user}
+              residents={users.filter((account) => account.role === "resident")}
+            />
           </section>
 
           <section className="listing-section" id="messages">
@@ -886,53 +1305,6 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
                 <button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving..." : <><Check size={17} /> {editingApartment ? "Save changes" : "Add apartment"}</>}</button>
               </div>
             </form>
-          </section>
-        </div>
-      )}
-      {recoveryCodeDialog && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeRecoveryCodeDialog();
-          }}
-        >
-          <section
-            className="modal recovery-code-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="recovery-code-title"
-          >
-            <div className="modal-header">
-              <div>
-                <span className="modal-kicker">RESIDENT ACCOUNT RECOVERY</span>
-                <h2 id="recovery-code-title">Recovery code</h2>
-                <p>{recoveryCodeDialog.full_name} · {recoveryCodeDialog.email}</p>
-              </div>
-              <button
-                className="icon-button close-modal"
-                type="button"
-                onClick={closeRecoveryCodeDialog}
-                aria-label="Close recovery code"
-              >
-                <X size={19} />
-              </button>
-            </div>
-            <p className="recovery-code-instructions">
-              Give this code directly to the resident after verifying their identity. It expires in 30 minutes and can only be used once.
-            </p>
-            <code className="recovery-code-value">{recoveryCodeDialog.recovery_code}</code>
-            {recoveryCodeCopyError && (
-              <div className="alert modal-error" role="alert">{recoveryCodeCopyError}</div>
-            )}
-            {recoveryCodeCopied && (
-              <div className="password-recovery-success" role="status">Recovery code copied.</div>
-            )}
-            <div className="modal-actions">
-              <button className="cancel-button" type="button" onClick={closeRecoveryCodeDialog}>Close</button>
-              <button className="primary-button" type="button" onClick={copyRecoveryCode}>
-                <Copy size={15} /> Copy code
-              </button>
-            </div>
           </section>
         </div>
       )}

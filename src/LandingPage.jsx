@@ -52,13 +52,13 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
     user?.role === "owner"
       ? "/dashboard"
       : user?.role === "resident"
-        ? "/tenant-registration"
+        ? "/resident-dashboard"
         : "/signup";
   const accountActionLabel =
     user?.role === "owner"
       ? "Open dashboard"
       : user?.role === "resident"
-        ? "Register as tenant"
+        ? "Resident dashboard"
         : "Become a resident";
 
   useEffect(() => {
@@ -237,7 +237,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
                 <button className="site-nav-primary" onClick={() => navigateFromMenu("/dashboard")}>Dashboard <ArrowRight size={15} /></button>
               )}
               {user.role === "resident" && (
-                <button className="site-nav-primary" onClick={() => navigateFromMenu("/tenant-registration")}>Register as tenant <ArrowRight size={15} /></button>
+                <button className="site-nav-primary" onClick={() => navigateFromMenu("/resident-dashboard")}>Resident dashboard <ArrowRight size={15} /></button>
               )}
               <button className="site-nav-link site-nav-account" onClick={signOutFromMenu}>Sign out</button>
             </>
@@ -369,7 +369,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
             <h1>Find your place<br />to feel at <em>home.</em></h1>
             <p>Thoughtful apartments, welcoming spaces, and attentive living in a community made for every day.</p>
             {user?.role === "resident" ? (
-              <p className="landing-notice">Signed in as {user.full_name}. Owner dashboard access is restricted.</p>
+              <p className="landing-notice">Signed in as {user.full_name}. Open your resident dashboard to view your account information.</p>
             ) : notice ? <p className="landing-notice">{notice}</p> : null}
             <div className="landing-hero-actions">
               <button className="landing-cta" onClick={() => onNavigate(accountPath)}>
