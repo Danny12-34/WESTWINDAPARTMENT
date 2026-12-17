@@ -18,15 +18,30 @@ function App() {
   const [sessionError, setSessionError] = useState("");
 
   function navigate(nextPath) {
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, "", nextPath);
+    const destination = new URL(nextPath, window.location.origin);
+    const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const destinationPath = `${destination.pathname}${destination.search}${destination.hash}`;
+    if (currentPath !== destinationPath) {
+      window.history.pushState({}, "", destinationPath);
     }
-    setPath(nextPath);
+    setPath(destination.pathname);
+    if (destination.hash) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(decodeURIComponent(destination.hash.slice(1)))
+          ?.scrollIntoView({ behavior: "smooth" });
+      });
+    }
   }
 
   useEffect(() => {
     function handlePopState() {
       setPath(window.location.pathname);
+      if (window.location.hash) {
+        window.requestAnimationFrame(() => {
+          document.getElementById(decodeURIComponent(window.location.hash.slice(1)))
+            ?.scrollIntoView({ behavior: "smooth" });
+        });
+      }
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -86,8 +101,16 @@ function App() {
     );
   }
 
-  if (path === "/dashboard" && user?.role === "owner") {
-    return <OwnerDashboard user={user} onNavigate={navigate} onSignOut={handleSignOut} />;
+  const ownerDashboardRoute = /^\/dashboard(?:\/(apartments|expenses|income|media|messages|profit-loss|resident-chats|tenants|users))?$/.exec(path);
+  if (ownerDashboardRoute && user?.role === "owner") {
+    return (
+      <OwnerDashboard
+        page={ownerDashboardRoute[1] || "overview"}
+        user={user}
+        onNavigate={navigate}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   if (path === "/resident-dashboard" && user?.role === "resident") {
@@ -152,7 +175,7 @@ function App() {
         page={path === "/about" ? "about" : path === "/contact" ? "contact" : "home"}
         user={user}
         notice={
-          path === "/dashboard" || path.startsWith("/tenant-details/")
+          path.startsWith("/dashboard") || path.startsWith("/tenant-details/")
             ? "Owner access is required to open the management dashboard."
             : path === "/resident-dashboard"
               ? "Please sign in with a resident account to view this dashboard."

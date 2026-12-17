@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Building2, LogOut, UserPlus } from "lucide-react";
+import westWindLogo from "./assets/west-wind-logo.png";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const genderOptions = ["Male", "Female", "Other", "Prefer not to say"];
@@ -144,7 +145,7 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
             onNavigate("/");
           }}
         >
-          <span className="brand-mark"><Building2 size={21} /></span>
+          <span className="brand-mark"><img className="brand-logo" src={westWindLogo} alt="" /></span>
           <span><strong>WEST WIND APARTMENT</strong></span>
         </a>
         <div className="tenant-registration-heading">

@@ -19,7 +19,7 @@ async function readResponse(response, fallback) {
   return data;
 }
 
-function ImageManager({ onClose }) {
+function ImageManager({ onClose, isPage = false }) {
   const [mediaType, setMediaType] = useState("image");
   const [category, setCategory] = useState("slides");
   const [media, setMedia] = useState([]);
@@ -187,19 +187,29 @@ function ImageManager({ onClose }) {
   }
 
   return (
-    <div className="modal-backdrop media-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <section className="modal media-modal" role="dialog" aria-modal="true" aria-labelledby="media-title">
+    <div
+      className={isPage ? "media-page-shell" : "modal-backdrop media-backdrop"}
+      onMouseDown={!isPage ? (event) => {
+        if (event.target === event.currentTarget) onClose();
+      } : undefined}
+    >
+      <section
+        className={`modal media-modal${isPage ? " media-page-modal" : ""}`}
+        role={isPage ? undefined : "dialog"}
+        aria-modal={isPage ? undefined : "true"}
+        aria-labelledby="media-title"
+      >
         <div className="modal-header">
           <div>
             <span className="modal-kicker">PROPERTY ASSETS</span>
             <h2 id="media-title">Media library</h2>
             <p>Upload and organize property images and videos.</p>
           </div>
-          <button className="icon-button close-modal" onClick={onClose} aria-label="Close media library">
-            <X size={19} />
-          </button>
+          {!isPage && (
+            <button className="icon-button close-modal" onClick={onClose} aria-label="Close media library">
+              <X size={19} />
+            </button>
+          )}
         </div>
 
         <div className="media-tabs" aria-label="Media type">

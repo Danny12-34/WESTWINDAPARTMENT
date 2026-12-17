@@ -15,6 +15,7 @@ import {
 import { formatTenantDate, getTenantDuration } from "./tenantUtils.js";
 import { ChargeBreakdown, StayProgress } from "./DashboardVisualizations.jsx";
 import ResidentOwnerChat from "./ResidentOwnerChat.jsx";
+import westWindLogo from "./assets/west-wind-logo.png";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -161,7 +162,7 @@ function ResidentDashboard({ user, onNavigate, onSignOut }) {
             onNavigate("/resident-dashboard");
           }}
         >
-          <span className="resident-brand-mark"><Building2 size={20} /></span>
+          <span className="resident-brand-mark"><img src={westWindLogo} alt="" /></span>
           <span><strong>WEST WIND</strong><small>RESIDENT PORTAL</small></span>
         </a>
 

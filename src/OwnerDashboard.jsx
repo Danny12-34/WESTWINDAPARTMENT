@@ -23,19 +23,37 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import ImageManager from "./ImageManager.jsx";
 import ResidentOwnerChat from "./ResidentOwnerChat.jsx";
+import westWindLogo from "./assets/west-wind-logo.png";
 import {
+  ApartmentIncomeChart,
   getApartmentIncomeData,
   getStayProgress,
-  OwnerVisualizations,
 } from "./DashboardVisualizations.jsx";
-import apartmentDiningRoom from "./assets/DINING.jpeg";
-import { formatTenantDate } from "./tenantUtils.js";
+import {
+  filterIncomeRecords,
+  formatFinancialCents,
+  getApartmentIncomeHighlights,
+  getIncomeRecordsByDateRange,
+  getMonthlyIncomeByApartment,
+  getMonthlyExpenseTotalCents,
+  getMonthlyIncomeRecords,
+  sumAmountsInCents,
+} from "./financialUtils.js";
+import { formatTenantDate, toTenantDateInput } from "./tenantUtils.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
+const expenseReceiptTypes = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const expenseReceiptMaxBytes = 10 * 1024 * 1024;
 const PAGE_SIZE = 6;
 
 const emptyForm = {
@@ -45,6 +63,32 @@ const emptyForm = {
   type: "Furnished",
   floor: "",
 };
+
+function getTodayDateInput() {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+function createEmptyExpenseForm() {
+  return {
+    description: "",
+    amount: "",
+    expense_date: getTodayDateInput(),
+  };
+}
+
+function getCurrentMonthInput() {
+  return getTodayDateInput().slice(0, 7);
+}
+
+function getCurrentMonthDateRange() {
+  const month = getCurrentMonthInput();
+  const [year, monthNumber] = month.split("-").map(Number);
+  return {
+    start: `${month}-01`,
+    end: new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10),
+  };
+}
 
 function formatFloor(floor) {
   if (floor === 0) return "Ground floor";
@@ -59,6 +103,441 @@ function formatReportAmount(value) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+async function loadLogoDataUrl() {
+  const response = await fetch(westWindLogo);
+  if (!response.ok) throw new Error("Could not load the WEST WIND logo for the report.");
+  const logoBlob = await response.blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not prepare the WEST WIND logo for the report."));
+    reader.readAsDataURL(logoBlob);
+  });
+}
+
+async function createIncomeReport({ records, dateFrom, dateTo, apartmentLabel, search, totalCents }) {
+  const [{ jsPDF }, logoDataUrl] = await Promise.all([
+    import("jspdf"),
+    loadLogoDataUrl(),
+  ]);
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 16;
+  const colors = {
+    navy: [21, 54, 86],
+    blue: [39, 119, 190],
+    sky: [220, 240, 255],
+    pale: [242, 249, 255],
+    border: [197, 222, 241],
+    ink: [43, 62, 80],
+    muted: [101, 121, 139],
+    white: [255, 255, 255],
+  };
+  const generatedAt = new Date().toLocaleString();
+  const dateRangeLabel = `${formatTenantDate(dateFrom)} to ${formatTenantDate(dateTo)}`;
+  const filters = [
+    `Date range: ${dateRangeLabel}`,
+    `Apartment: ${apartmentLabel}`,
+    ...(search.trim() ? [`Search: ${search.trim()}`] : []),
+  ];
+
+  function drawHeader(isFirstPage) {
+    pdf.setFillColor(...colors.navy);
+    pdf.rect(0, 0, pageWidth, 43, "F");
+    pdf.setFillColor(...colors.white);
+    pdf.roundedRect(margin - 1, 8, 29, 27, 3, 3, "F");
+    pdf.addImage(logoDataUrl, "PNG", margin + 1, 9, 25, 25);
+    pdf.setFillColor(112, 204, 247);
+    pdf.rect(0, 42, pageWidth, 1.5, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(170, 221, 250);
+    pdf.text("WEST WIND  /  FINANCIALS", 47, 12);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(18);
+    pdf.setTextColor(...colors.white);
+    pdf.text("Income Report", 47, 22);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(220, 239, 253);
+    pdf.text("Tenant rent overlapping the selected dates", 47, 29);
+    pdf.setFontSize(7);
+    pdf.setTextColor(183, 213, 235);
+    pdf.text(`Generated ${generatedAt}`, 47, 36);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(170, 221, 250);
+    pdf.text("INCOME", pageWidth - margin, 13, { align: "right" });
+    if (!isFirstPage) {
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(8);
+      pdf.setTextColor(...colors.blue);
+      pdf.text("Recorded tenant rent for selected date range", margin, 53);
+    }
+  }
+
+  function drawFooter(pageNumber, pageCount) {
+    pdf.setDrawColor(...colors.border);
+    pdf.line(margin, pageHeight - 14, pageWidth - margin, pageHeight - 14);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(...colors.muted);
+    pdf.text("Recorded rent only; this report does not confirm payments received.", margin, pageHeight - 9);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...colors.blue);
+    pdf.text(`Page ${pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 9, { align: "right" });
+  }
+
+  drawHeader(true);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.navy);
+  pdf.text("REPORT PARAMETERS", margin, 56);
+  let filterX = margin;
+  let filterY = 62;
+  let filterRowHeight = 9;
+  filters.forEach((filterLabel) => {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(8);
+    const maxTextWidth = pageWidth - margin * 2 - 10;
+    const filterLines = pdf.splitTextToSize(filterLabel, maxTextWidth);
+    const pillWidth = Math.min(
+      Math.max(...filterLines.map((line) => pdf.getTextWidth(line))) + 10,
+      pageWidth - margin * 2,
+    );
+    const pillHeight = Math.max(9, filterLines.length * 4 + 5);
+    if (filterX + pillWidth > pageWidth - margin && filterX > margin) {
+      filterY += filterRowHeight + 3;
+      filterX = margin;
+      filterRowHeight = 9;
+    }
+    pdf.setFillColor(...colors.pale);
+    pdf.setDrawColor(...colors.border);
+    pdf.roundedRect(filterX, filterY, pillWidth, pillHeight, 2, 2, "FD");
+    pdf.setTextColor(...colors.navy);
+    pdf.text(filterLines, filterX + 5, filterY + 5);
+    filterX += pillWidth + 4;
+    filterRowHeight = Math.max(filterRowHeight, pillHeight);
+  });
+
+  const summaryY = filterY + filterRowHeight + 8;
+  pdf.setFillColor(...colors.sky);
+  pdf.setDrawColor(...colors.border);
+  pdf.roundedRect(margin, summaryY, pageWidth - margin * 2, 25, 3, 3, "FD");
+  pdf.setFillColor(...colors.blue);
+  pdf.roundedRect(margin, summaryY, 2, 25, 1, 1, "F");
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.muted);
+  pdf.text("TOTAL FILTERED INCOME", margin + 7, summaryY + 9);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(17);
+  pdf.setTextColor(...colors.navy);
+  pdf.text(formatFinancialCents(totalCents), pageWidth - margin - 7, summaryY + 18, { align: "right" });
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.muted);
+  pdf.text(`${records.length} ${records.length === 1 ? "income record" : "income records"}`, margin, summaryY + 34);
+  pdf.text(
+    pdf.splitTextToSize(
+      "Full monthly rent is shown for tenant stays overlapping the selected date range.",
+      pageWidth - margin * 2,
+    ),
+    margin,
+    summaryY + 40,
+  );
+
+  const tableTop = summaryY + 54;
+  const columns = { tenant: margin + 3, apartment: 103, rent: pageWidth - margin - 4 };
+  let rowY = tableTop + 13;
+
+  function drawTableHeader() {
+    pdf.setFillColor(...colors.sky);
+    pdf.roundedRect(margin, rowY - 7, pageWidth - margin * 2, 11, 2, 2, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(...colors.navy);
+    pdf.text("TENANT", columns.tenant, rowY);
+    pdf.text("APARTMENT UNIT", columns.apartment, rowY);
+    pdf.text("RECORDED MONTHLY RENT", columns.rent, rowY, { align: "right" });
+    rowY += 11;
+  }
+
+  drawTableHeader();
+  records.forEach((tenant, index) => {
+    const tenantLines = pdf.splitTextToSize(String(tenant.full_name || "—"), 76);
+    const apartmentLines = pdf.splitTextToSize(
+      `${tenant.apartment_name || "—"} (#${tenant.apartment_id})`,
+      72,
+    );
+    const rowHeight = Math.max(10, Math.max(tenantLines.length, apartmentLines.length) * 4 + 3);
+    if (rowY + rowHeight > pageHeight - 21) {
+      pdf.addPage();
+      drawHeader(false);
+      rowY = 65;
+      drawTableHeader();
+    }
+    if (index % 2 === 0) {
+      pdf.setFillColor(...colors.pale);
+      pdf.rect(margin, rowY - 6, pageWidth - margin * 2, rowHeight, "F");
+    }
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor(...colors.ink);
+    pdf.text(tenantLines, columns.tenant, rowY);
+    pdf.text(apartmentLines, columns.apartment, rowY);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...colors.blue);
+    pdf.text(formatReportAmount(tenant.rent_amount), columns.rent, rowY, { align: "right" });
+    pdf.setDrawColor(...colors.border);
+    pdf.line(margin, rowY + rowHeight - 5, pageWidth - margin, rowY + rowHeight - 5);
+    rowY += rowHeight;
+  });
+
+  if (!records.length) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(...colors.muted);
+    pdf.text("No income records match the selected filters.", margin + 2, rowY + 3);
+  }
+
+  const pageCount = pdf.getNumberOfPages();
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+    pdf.setPage(pageNumber);
+    drawFooter(pageNumber, pageCount);
+  }
+  const apartmentSlug = apartmentLabel === "All apartment units"
+    ? "all-units"
+    : apartmentLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  pdf.save(`income-report-${dateFrom}-to-${dateTo}-${apartmentSlug}.pdf`);
+}
+
+async function createProfitLossReport({
+  month,
+  incomeRecords,
+  expenseRecords,
+  incomeCents,
+  expenseCents,
+  netCents,
+}) {
+  const [{ jsPDF }, logoDataUrl] = await Promise.all([
+    import("jspdf"),
+    loadLogoDataUrl(),
+  ]);
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 16;
+  const colors = {
+    navy: [21, 54, 86],
+    blue: [39, 119, 190],
+    sky: [220, 240, 255],
+    pale: [242, 249, 255],
+    border: [197, 222, 241],
+    ink: [43, 62, 80],
+    muted: [101, 121, 139],
+    white: [255, 255, 255],
+    loss: [174, 76, 72],
+  };
+  const generatedAt = new Date().toLocaleString();
+  const monthLabel = new Date(`${month}-01T00:00:00`).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+
+  function drawHeader(isFirstPage) {
+    pdf.setFillColor(...colors.navy);
+    pdf.rect(0, 0, pageWidth, 43, "F");
+    pdf.setFillColor(...colors.white);
+    pdf.roundedRect(margin - 1, 8, 29, 27, 3, 3, "F");
+    pdf.addImage(logoDataUrl, "PNG", margin + 1, 9, 25, 25);
+    pdf.setFillColor(112, 204, 247);
+    pdf.rect(0, 42, pageWidth, 1.5, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(170, 221, 250);
+    pdf.text("WEST WIND  /  FINANCIALS", 47, 12);
+    pdf.setFontSize(18);
+    pdf.setTextColor(...colors.white);
+    pdf.text("Profit & Loss Report", 47, 22);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(220, 239, 253);
+    pdf.text(monthLabel, 47, 29);
+    pdf.setFontSize(7);
+    pdf.setTextColor(183, 213, 235);
+    pdf.text(`Generated ${generatedAt}`, 47, 36);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(170, 221, 250);
+    pdf.text("MONTHLY STATEMENT", pageWidth - margin, 13, { align: "right" });
+    if (!isFirstPage) {
+      pdf.setFontSize(8);
+      pdf.setTextColor(...colors.blue);
+      pdf.text(`${monthLabel} financial details`, margin, 53);
+    }
+  }
+
+  function drawFooter(pageNumber, pageCount) {
+    pdf.setDrawColor(...colors.border);
+    pdf.line(margin, pageHeight - 14, pageWidth - margin, pageHeight - 14);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(...colors.muted);
+    pdf.text("Recorded rent is not confirmation of payment received.", margin, pageHeight - 9);
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(...colors.blue);
+    pdf.text(`Page ${pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 9, { align: "right" });
+  }
+
+  drawHeader(true);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.navy);
+  pdf.text("MONTHLY SUMMARY", margin, 54);
+
+  const summaryItems = [
+    { label: "RECORDED INCOME", value: formatFinancialCents(incomeCents), color: colors.blue },
+    { label: "RECORDED EXPENSES", value: formatFinancialCents(expenseCents), color: colors.blue },
+    {
+      label: netCents < 0n ? "RECORDED LOSS" : netCents > 0n ? "NET PROFIT" : "BREAK-EVEN",
+      value: formatFinancialCents(netCents),
+      color: netCents < 0n ? colors.loss : colors.navy,
+    },
+  ];
+  const cardGap = 5;
+  const cardWidth = (pageWidth - margin * 2 - cardGap * 2) / 3;
+  summaryItems.forEach((item, index) => {
+    const x = margin + index * (cardWidth + cardGap);
+    pdf.setFillColor(...colors.pale);
+    pdf.setDrawColor(...colors.border);
+    pdf.roundedRect(x, 60, cardWidth, 29, 2.5, 2.5, "FD");
+    pdf.setFillColor(...item.color);
+    pdf.roundedRect(x, 60, 2, 29, 1, 1, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(6.5);
+    pdf.setTextColor(...colors.muted);
+    pdf.text(item.label, x + 5, 69);
+    pdf.setFontSize(12);
+    pdf.setTextColor(...item.color);
+    pdf.text(item.value, x + 5, 81);
+  });
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(...colors.muted);
+  pdf.text(
+    "Income includes full monthly rent for tenants active during the month; expenses include items dated in the month.",
+    margin,
+    98,
+  );
+
+  let rowY = 112;
+  function drawRecordsSection(title, records, columns, getValues, emptyMessage) {
+    function drawSectionHeading(isContinuation) {
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(9);
+      pdf.setTextColor(...colors.navy);
+      pdf.text(`${title}${isContinuation ? " (continued)" : ""}`, margin, rowY);
+      rowY += 8;
+    }
+
+    function drawColumnHeader() {
+      pdf.setFillColor(...colors.sky);
+      pdf.roundedRect(margin, rowY - 6, pageWidth - margin * 2, 10, 2, 2, "F");
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(7);
+      pdf.setTextColor(...colors.navy);
+      columns.forEach((column) => pdf.text(column.label, column.x, rowY, column.align === "right" ? { align: "right" } : {}));
+      rowY += 8;
+    }
+
+    function startContinuationPage() {
+      pdf.addPage();
+      drawHeader(false);
+      rowY = 61;
+      drawSectionHeading(true);
+      drawColumnHeader();
+    }
+
+    if (rowY + 24 > pageHeight - 19) {
+      startContinuationPage();
+    } else {
+      drawSectionHeading(false);
+      drawColumnHeader();
+    }
+
+    if (!records.length) {
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+      pdf.setTextColor(...colors.muted);
+      pdf.text(emptyMessage, margin + 2, rowY + 2);
+      rowY += 12;
+      return;
+    }
+
+    records.forEach((record, index) => {
+      const cellLines = getValues(record).map((value, columnIndex) => (
+        pdf.splitTextToSize(String(value), columns[columnIndex].width)
+      ));
+      const rowHeight = Math.max(10, Math.max(...cellLines.map((lines) => lines.length)) * 4 + 3);
+      if (rowY + rowHeight > pageHeight - 19) startContinuationPage();
+      if (index % 2 === 0) {
+        pdf.setFillColor(...colors.pale);
+        pdf.rect(margin, rowY - 6, pageWidth - margin * 2, rowHeight, "F");
+      }
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+      pdf.setTextColor(...colors.ink);
+      cellLines.forEach((lines, columnIndex) => {
+        const column = columns[columnIndex];
+        pdf.text(lines, column.x, rowY, column.align === "right" ? { align: "right" } : {});
+      });
+      pdf.setDrawColor(...colors.border);
+      pdf.line(margin, rowY + rowHeight - 5, pageWidth - margin, rowY + rowHeight - 5);
+      rowY += rowHeight;
+    });
+    rowY += 8;
+  }
+
+  drawRecordsSection(
+    "Recorded rental income",
+    incomeRecords,
+    [
+      { label: "TENANT", x: margin + 3, width: 73 },
+      { label: "APARTMENT UNIT", x: 103, width: 72 },
+      { label: "MONTHLY RENT", x: pageWidth - margin - 4, width: 35, align: "right" },
+    ],
+    (tenant) => [
+      tenant.full_name || "—",
+      `${tenant.apartment_name || "—"} (#${tenant.apartment_id})`,
+      formatReportAmount(tenant.rent_amount),
+    ],
+    "No tenant rent records overlap this month.",
+  );
+  drawRecordsSection(
+    "Recorded expenses",
+    expenseRecords,
+    [
+      { label: "DATE", x: margin + 3, width: 31 },
+      { label: "DESCRIPTION", x: 56, width: 102 },
+      { label: "AMOUNT", x: pageWidth - margin - 4, width: 35, align: "right" },
+    ],
+    (expense) => [
+      formatTenantDate(expense.expense_date),
+      expense.description || "—",
+      formatReportAmount(expense.amount),
+    ],
+    "No expenses were recorded for this month.",
+  );
+
+  const pageCount = pdf.getNumberOfPages();
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+    pdf.setPage(pageNumber);
+    drawFooter(pageNumber, pageCount);
+  }
+  pdf.save(`profit-loss-report-${month}.pdf`);
 }
 
 async function createOwnerPortfolioReport(apartments, tenants) {
@@ -347,8 +826,45 @@ async function createOwnerPortfolioReport(apartments, tenants) {
   pdf.save(`owner-portfolio-report-${today}.pdf`);
 }
 
-function OwnerDashboard({ user, onNavigate, onSignOut }) {
+function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overview" }) {
+  const isFinancialPage = ["expenses", "income", "profit-loss"].includes(activePage);
+  const pageTitle = {
+    overview: "Overview",
+    apartments: "Apartments",
+    expenses: "Expenses",
+    income: "Income",
+    media: "Media library",
+    messages: "Contact inbox",
+    "profit-loss": "Loss/Profit",
+    "resident-chats": "Resident chats",
+    tenants: "Tenants",
+    users: "Users",
+  }[activePage] || "Overview";
   const [apartments, setApartments] = useState([]);
+  const [expenses, setExpenses] = useState([]);
+  const [expensesLoading, setExpensesLoading] = useState(true);
+  const [expensesError, setExpensesError] = useState("");
+  const [expenseForm, setExpenseForm] = useState(createEmptyExpenseForm);
+  const [expenseSaving, setExpenseSaving] = useState(false);
+  const [deletingExpenseId, setDeletingExpenseId] = useState("");
+  const [editingExpenseId, setEditingExpenseId] = useState("");
+  const [expenseSearch, setExpenseSearch] = useState("");
+  const [expenseDateFrom, setExpenseDateFrom] = useState("");
+  const [expenseDateTo, setExpenseDateTo] = useState("");
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseDetails, setExpenseDetails] = useState(null);
+  const [expenseReceiptFile, setExpenseReceiptFile] = useState(null);
+  const [expenseReceiptUploading, setExpenseReceiptUploading] = useState(false);
+  const [expenseModalError, setExpenseModalError] = useState("");
+  const [expenseReceiptError, setExpenseReceiptError] = useState("");
+  const [expensesNotice, setExpensesNotice] = useState("");
+  const [selectedFinancialMonth, setSelectedFinancialMonth] = useState(getCurrentMonthInput);
+  const [incomeDateFrom, setIncomeDateFrom] = useState(() => getCurrentMonthDateRange().start);
+  const [incomeDateTo, setIncomeDateTo] = useState(() => getCurrentMonthDateRange().end);
+  const [incomeSearch, setIncomeSearch] = useState("");
+  const [incomeApartmentFilter, setIncomeApartmentFilter] = useState("");
+  const [incomeReportLoading, setIncomeReportLoading] = useState(false);
+  const [incomeReportError, setIncomeReportError] = useState("");
   const [tenants, setTenants] = useState([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
   const [tenantsError, setTenantsError] = useState("");
@@ -378,9 +894,23 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [imageManagerOpen, setImageManagerOpen] = useState(false);
+  const [financialMenuOpen, setFinancialMenuOpen] = useState(() => isFinancialPage);
   const [portfolioReportLoading, setPortfolioReportLoading] = useState(false);
   const [portfolioReportError, setPortfolioReportError] = useState("");
+  const [profitLossReportLoading, setProfitLossReportLoading] = useState(false);
+  const [profitLossReportError, setProfitLossReportError] = useState("");
+
+  useEffect(() => {
+    if (isFinancialPage) setFinancialMenuOpen(true);
+  }, [isFinancialPage]);
+
+  useEffect(() => {
+    if (activePage !== "expenses") {
+      setExpenseModalOpen(false);
+      setExpenseDetails(null);
+      setExpenseReceiptFile(null);
+    }
+  }, [activePage]);
 
   async function downloadPortfolioReport() {
     setPortfolioReportLoading(true);
@@ -391,6 +921,49 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
       setPortfolioReportError(reportError.message || "Could not create the portfolio report.");
     } finally {
       setPortfolioReportLoading(false);
+    }
+  }
+
+  async function downloadIncomeReport() {
+    setIncomeReportLoading(true);
+    setIncomeReportError("");
+    try {
+      const selectedApartment = apartments.find(
+        (apartment) => String(apartment.apartment_id) === incomeApartmentFilter,
+      );
+      await createIncomeReport({
+        records: filteredIncomeRecords,
+        dateFrom: incomeDateFrom,
+        dateTo: incomeDateTo,
+        apartmentLabel: selectedApartment
+          ? `${selectedApartment.apartment_name} (#${selectedApartment.apartment_id})`
+          : "All apartment units",
+        search: incomeSearch,
+        totalCents: filteredIncomeTotalCents,
+      });
+    } catch (reportError) {
+      setIncomeReportError(reportError.message || "Could not create the income report.");
+    } finally {
+      setIncomeReportLoading(false);
+    }
+  }
+
+  async function downloadProfitLossReport() {
+    setProfitLossReportLoading(true);
+    setProfitLossReportError("");
+    try {
+      await createProfitLossReport({
+        month: selectedFinancialMonth,
+        incomeRecords: monthlyIncomeRecords,
+        expenseRecords: monthlyExpenseRecords,
+        incomeCents: monthlyRentIncomeCents,
+        expenseCents: monthlyExpenseTotalCents,
+        netCents: monthlyProfitLossCents,
+      });
+    } catch (reportError) {
+      setProfitLossReportError(reportError.message || "Could not create the profit and loss report.");
+    } finally {
+      setProfitLossReportLoading(false);
     }
   }
 
@@ -406,6 +979,21 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
       setError(loadError.message || "Could not connect to the server.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadExpenses() {
+    setExpensesLoading(true);
+    setExpensesError("");
+    try {
+      const response = await fetch(`${API_URL}/expenses`, { credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load expenses.");
+      setExpenses(data);
+    } catch (loadError) {
+      setExpensesError(loadError.message || "Could not connect to the server.");
+    } finally {
+      setExpensesLoading(false);
     }
   }
 
@@ -441,6 +1029,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
 
   useEffect(() => {
     loadApartments();
+    loadExpenses();
     loadContactMessages();
     loadUsers();
     loadPasswordResetRequests();
@@ -494,6 +1083,19 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
     });
   }, [apartments, filter, query]);
 
+  const expenseDateRangeInvalid = Boolean(expenseDateFrom && expenseDateTo && expenseDateFrom > expenseDateTo);
+  const filteredExpenses = useMemo(() => {
+    const normalizedSearch = expenseSearch.trim().toLowerCase();
+    return expenses.filter((expense) => {
+      const description = String(expense.description || "").toLowerCase();
+      const expenseDate = toTenantDateInput(expense.expense_date);
+      return !expenseDateRangeInvalid &&
+        (!normalizedSearch || description.includes(normalizedSearch)) &&
+        (!expenseDateFrom || expenseDate >= expenseDateFrom) &&
+        (!expenseDateTo || expenseDate <= expenseDateTo);
+    });
+  }, [expenses, expenseDateFrom, expenseDateRangeInvalid, expenseDateTo, expenseSearch]);
+
   const totalRooms = apartments.reduce(
     (total, apartment) => total + apartment.apartment_rooms,
     0,
@@ -501,6 +1103,56 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
   const furnishedCount = apartments.filter(
     (apartment) => apartment.type === "Furnished",
   ).length;
+  const unfurnishedCount = apartments.filter(
+    (apartment) => apartment.type === "Unfurnished",
+  ).length;
+  const occupiedApartmentIds = new Set(
+    tenants
+      .filter((tenant) => getStayProgress(tenant.arrival_date, tenant.departure_date).status === "In progress")
+      .map((tenant) => String(tenant.apartment_id)),
+  );
+  const occupiedApartmentCount = apartments.filter(
+    (apartment) => occupiedApartmentIds.has(String(apartment.apartment_id)),
+  ).length;
+  const noActiveStayCount = apartments.length - occupiedApartmentCount;
+  const monthlyIncomeRecords = getMonthlyIncomeRecords(tenants, selectedFinancialMonth);
+  const incomeDateRangeInvalid = !incomeDateFrom || !incomeDateTo || incomeDateFrom > incomeDateTo;
+  const incomeDateRangeRecords = useMemo(
+    () => incomeDateRangeInvalid
+      ? []
+      : getIncomeRecordsByDateRange(tenants, incomeDateFrom, incomeDateTo),
+    [incomeDateFrom, incomeDateRangeInvalid, incomeDateTo, tenants],
+  );
+  const filteredIncomeRecords = useMemo(
+    () => filterIncomeRecords(incomeDateRangeRecords, incomeApartmentFilter, incomeSearch),
+    [incomeApartmentFilter, incomeDateRangeRecords, incomeSearch],
+  );
+  const filteredIncomeTotalCents = sumAmountsInCents(filteredIncomeRecords, "rent_amount");
+  const monthlyApartmentIncome = useMemo(
+    () => getMonthlyIncomeByApartment(apartments, tenants, selectedFinancialMonth),
+    [apartments, tenants, selectedFinancialMonth],
+  );
+  const { highest: highestIncomeApartments, lowest: lowestIncomeApartments } = useMemo(
+    () => getApartmentIncomeHighlights(monthlyApartmentIncome),
+    [monthlyApartmentIncome],
+  );
+  const monthlyRentIncomeCents = sumAmountsInCents(monthlyIncomeRecords, "rent_amount");
+  const monthlyExpenseRecords = expenses.filter(
+    (expense) => String(expense.expense_date).slice(0, 7) === selectedFinancialMonth,
+  );
+  const monthlyExpenseTotalCents = getMonthlyExpenseTotalCents(expenses, selectedFinancialMonth);
+  const monthlyProfitLossCents = monthlyRentIncomeCents - monthlyExpenseTotalCents;
+  const financialDataLoading = tenantsLoading || expensesLoading;
+  const financialDataError = tenantsError || expensesError;
+  const monthlyResultLabel = financialDataError
+    ? "Unavailable"
+    : financialDataLoading
+      ? "Calculating..."
+      : monthlyProfitLossCents < 0n
+        ? "Recorded loss"
+        : monthlyProfitLossCents > 0n
+          ? "Recorded profit"
+          : "Break-even";
   const totalPages = Math.max(1, Math.ceil(filteredApartments.length / PAGE_SIZE));
   const visibleApartments = filteredApartments.slice(
     (page - 1) * PAGE_SIZE,
@@ -656,6 +1308,170 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
     }
   }
 
+  async function uploadExpenseReceipt(expenseId, file) {
+    const params = new URLSearchParams({ filename: file.name });
+    const response = await fetch(`${API_URL}/expenses/${expenseId}/receipt?${params}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not upload the receipt.");
+    return data;
+  }
+
+  function handleExpenseReceiptChange(event) {
+    const file = event.currentTarget.files?.[0] || null;
+    if (!file) {
+      setExpenseReceiptFile(null);
+      setExpenseReceiptError("");
+      return;
+    }
+    if (!expenseReceiptTypes.has(file.type)) {
+      setExpenseReceiptFile(null);
+      setExpenseReceiptError("Choose a PDF, JPEG, PNG, or WebP receipt.");
+      event.currentTarget.value = "";
+      return;
+    }
+    if (file.size > expenseReceiptMaxBytes) {
+      setExpenseReceiptFile(null);
+      setExpenseReceiptError("Receipt files must be 10 MB or smaller.");
+      event.currentTarget.value = "";
+      return;
+    }
+    setExpenseReceiptFile(file);
+    setExpenseReceiptError("");
+  }
+
+  function openExpenseCreateModal() {
+    setEditingExpenseId("");
+    setExpenseForm(createEmptyExpenseForm());
+    setExpenseReceiptFile(null);
+    setExpenseModalError("");
+    setExpenseReceiptError("");
+    setExpensesNotice("");
+    setExpenseModalOpen(true);
+  }
+
+  async function saveExpense(event) {
+    event.preventDefault();
+    setExpenseSaving(true);
+    setExpenseModalError("");
+    setExpensesNotice("");
+    try {
+      const isEditing = Boolean(editingExpenseId);
+      const response = await fetch(
+        isEditing ? `${API_URL}/expenses/${editingExpenseId}` : `${API_URL}/expenses`,
+        {
+          method: isEditing ? "PUT" : "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...expenseForm,
+            description: expenseForm.description.trim(),
+            amount: expenseForm.amount,
+          }),
+        },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save expense.");
+
+      let receiptFailure = "";
+      if (expenseReceiptFile) {
+        try {
+          await uploadExpenseReceipt(data.expense_id, expenseReceiptFile);
+        } catch (uploadError) {
+          receiptFailure = uploadError.message || "Could not upload the receipt.";
+        }
+      }
+
+      setExpenseForm(createEmptyExpenseForm());
+      setExpenseReceiptFile(null);
+      setEditingExpenseId("");
+      setExpenseModalOpen(false);
+      await loadExpenses();
+      setExpensesNotice(receiptFailure
+        ? `Expense saved, but its receipt could not be uploaded: ${receiptFailure} Open the expense details to try again.`
+        : isEditing ? "Expense updated." : "Expense registered.");
+    } catch (saveError) {
+      setExpenseModalError(saveError.message || "Could not save expense.");
+    } finally {
+      setExpenseSaving(false);
+    }
+  }
+
+  function editExpense(expense) {
+    setExpenseDetails(null);
+    setExpenseReceiptFile(null);
+    setExpenseReceiptError("");
+    setExpenseModalError("");
+    setEditingExpenseId(String(expense.expense_id));
+    setExpenseForm({
+      description: expense.description,
+      amount: String(expense.amount),
+      expense_date: toTenantDateInput(expense.expense_date),
+    });
+    setExpenseModalOpen(true);
+  }
+
+  function closeExpenseModal() {
+    setExpenseModalOpen(false);
+    setEditingExpenseId("");
+    setExpenseForm(createEmptyExpenseForm());
+    setExpenseReceiptFile(null);
+    setExpenseModalError("");
+    setExpenseReceiptError("");
+  }
+
+  async function saveExpenseReceipt(event) {
+    event.preventDefault();
+    if (!expenseDetails || !expenseReceiptFile) return;
+    setExpenseReceiptUploading(true);
+    setExpenseReceiptError("");
+    setExpensesNotice("");
+    try {
+      const receipt = await uploadExpenseReceipt(expenseDetails.expense_id, expenseReceiptFile);
+      setExpenseDetails((current) => current && ({
+        ...current,
+        receipt_filename: receipt.original_filename,
+        receipt_mime_type: receipt.mime_type,
+        receipt_size: receipt.file_size,
+      }));
+      setExpenseReceiptFile(null);
+      await loadExpenses();
+      setExpensesNotice("Receipt uploaded.");
+    } catch (uploadError) {
+      setExpenseReceiptError(uploadError.message || "Could not upload the receipt.");
+    } finally {
+      setExpenseReceiptUploading(false);
+    }
+  }
+
+  async function deleteExpense(expense) {
+    if (!window.confirm(`Delete "${expense.description}" expense? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingExpenseId(String(expense.expense_id));
+    setExpensesError("");
+    try {
+      const response = await fetch(`${API_URL}/expenses/${expense.expense_id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete expense.");
+      if (String(expense.expense_id) === editingExpenseId) closeExpenseModal();
+      if (String(expense.expense_id) === String(expenseDetails?.expense_id)) setExpenseDetails(null);
+      await loadExpenses();
+      setExpensesNotice("Expense deleted.");
+    } catch (deleteError) {
+      setExpensesError(deleteError.message || "Could not delete expense.");
+    } finally {
+      setDeletingExpenseId("");
+    }
+  }
+
   async function deleteApartment(apartment) {
     if (!window.confirm(`Delete "${apartment.apartment_name}"? This cannot be undone.`)) {
       return;
@@ -713,12 +1529,17 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
   }
 
+  function navigateOwnerPage(nextPage) {
+    setMobileNavOpen(false);
+    onNavigate(nextPage === "overview" ? "/dashboard" : `/dashboard/${nextPage}`);
+  }
+
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <a className="brand" href="#" aria-label="WEST WIND APARTMENT home">
           <span className="brand-mark">
-            <Building2 size={21} strokeWidth={1.8} />
+            <img className="brand-logo" src={westWindLogo} alt="" />
           </span>
           <span className="brand-copy">
             <strong>WEST WIND APARTMENT</strong>
@@ -727,34 +1548,58 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
 
         <div className="workspace-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
-          <a className="nav-link" href="#overview" onClick={() => setMobileNavOpen(false)}>
+          <a
+            className={`nav-link ${activePage === "overview" ? "active" : ""}`}
+            href="/dashboard"
+            onClick={(event) => { event.preventDefault(); navigateOwnerPage("overview"); }}
+          >
             <LayoutDashboard size={18} /> <span>Overview</span>
           </a>
-          <a className="nav-link active" href="#apartments" onClick={() => setMobileNavOpen(false)}>
+          <a className={`nav-link ${activePage === "apartments" ? "active" : ""}`} aria-current={activePage === "apartments" ? "page" : undefined} href="/dashboard/apartments" onClick={(event) => { event.preventDefault(); navigateOwnerPage("apartments"); }}>
             <Building2 size={18} /> <span>Apartments</span><span className="nav-count">{apartments.length}</span>
           </a>
-          <a className="nav-link" href="#tenants" onClick={() => setMobileNavOpen(false)}>
+          <div className="nav-financial-group">
+            <button
+              className={`nav-link financial-nav ${isFinancialPage ? "active" : ""}`}
+              type="button"
+              aria-expanded={financialMenuOpen}
+              aria-controls="financial-submenu"
+              onClick={() => setFinancialMenuOpen((open) => !open)}
+            >
+              <Wallet size={18} />
+              <span>Financial</span>
+              <ChevronDown size={15} className={financialMenuOpen ? "financial-chevron-open" : ""} />
+            </button>
+            {financialMenuOpen && (
+              <div className="nav-submenu" id="financial-submenu">
+                <a className={activePage === "expenses" ? "active" : ""} aria-current={activePage === "expenses" ? "page" : undefined} href="/dashboard/expenses" onClick={(event) => { event.preventDefault(); navigateOwnerPage("expenses"); }}>
+                  <span>Expenses</span><span className="nav-count">{expenses.length}</span>
+                </a>
+                <a className={activePage === "income" ? "active" : ""} aria-current={activePage === "income" ? "page" : undefined} href="/dashboard/income" onClick={(event) => { event.preventDefault(); navigateOwnerPage("income"); }}>Income</a>
+                <a className={activePage === "profit-loss" ? "active" : ""} aria-current={activePage === "profit-loss" ? "page" : undefined} href="/dashboard/profit-loss" onClick={(event) => { event.preventDefault(); navigateOwnerPage("profit-loss"); }}>Loss/Profit</a>
+              </div>
+            )}
+          </div>
+          <a className={`nav-link ${activePage === "tenants" ? "active" : ""}`} aria-current={activePage === "tenants" ? "page" : undefined} href="/dashboard/tenants" onClick={(event) => { event.preventDefault(); navigateOwnerPage("tenants"); }}>
             <Users size={18} /> <span>Tenants</span><span className="nav-count">{tenants.length}</span>
           </a>
-          <a className="nav-link" href="#messages" onClick={() => setMobileNavOpen(false)}>
+          <a className={`nav-link ${activePage === "messages" ? "active" : ""}`} aria-current={activePage === "messages" ? "page" : undefined} href="/dashboard/messages" onClick={(event) => { event.preventDefault(); navigateOwnerPage("messages"); }}>
             <MessageSquare size={18} /> <span>Contact inbox</span><span className="nav-count">{contactMessages.length}</span>
           </a>
-          <a className="nav-link" href="#resident-chat" onClick={() => setMobileNavOpen(false)}>
+          <a className={`nav-link ${activePage === "resident-chats" ? "active" : ""}`} aria-current={activePage === "resident-chats" ? "page" : undefined} href="/dashboard/resident-chats" onClick={(event) => { event.preventDefault(); navigateOwnerPage("resident-chats"); }}>
             <MessageCircle size={18} /> <span>Resident chats</span>
           </a>
-          <a className="nav-link" href="#users" onClick={() => setMobileNavOpen(false)}>
+          <a className={`nav-link ${activePage === "users" ? "active" : ""}`} aria-current={activePage === "users" ? "page" : undefined} href="/dashboard/users" onClick={(event) => { event.preventDefault(); navigateOwnerPage("users"); }}>
             <Users size={18} /> <span>Users</span><span className="nav-count">{users.length}</span>
           </a>
-          <button
-            className="nav-link media-nav"
-            type="button"
-            onClick={() => {
-              setImageManagerOpen(true);
-              setMobileNavOpen(false);
-            }}
+          <a
+            className={`nav-link media-nav ${activePage === "media" ? "active" : ""}`}
+            aria-current={activePage === "media" ? "page" : undefined}
+            href="/dashboard/media"
+            onClick={(event) => { event.preventDefault(); navigateOwnerPage("media"); }}
           >
             <Images size={18} /> <span>Media library</span>
-          </button>
+          </a>
         </nav>
 
         <div className="sidebar-bottom">
@@ -776,25 +1621,17 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
       <main className="main-content" id="overview">
         <header className="topbar">
           <button className="icon-button mobile-menu" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation"><Menu size={21} /></button>
-          <div className="breadcrumb">Workspace <ChevronRight size={14} /> <strong>Apartments</strong></div>
+          <div className="breadcrumb">Workspace <ChevronRight size={14} /> <strong>{pageTitle}</strong></div>
           <div className="topbar-right">
             <span className="today-label"><span className="status-dot" /> Property management</span>
             <div className="top-avatar">LG</div>
           </div>
         </header>
 
-        <div className="page-wrap" id="apartments">
-          <section className="welcome-row dashboard-welcome">
-            <img src={apartmentDiningRoom} alt="" aria-hidden="true" />
-            <div>
-              <div className="eyebrow"><Sparkles size={14} /> YOUR PROPERTY, AT A GLANCE</div>
-              <h1>Good morning<span className="title-period">.</span></h1>
-              <p className="page-subtitle">A little more organized, one apartment at a time.</p>
-            </div>
-            <button className="primary-button" onClick={openCreateModal}><Plus size={18} /> Add apartment</button>
-          </section>
-
-          <section className="stats-grid" aria-label="Apartment summary">
+        <div className="page-wrap">
+          {activePage === "overview" && (
+            <>
+          <section className="stats-grid" aria-label="Apartment and occupancy summary">
             <article className="stat-card stat-card-primary">
               <div className="stat-top"><span className="stat-icon"><Building2 size={18} /></span><span className="stat-label">TOTAL APARTMENTS</span></div>
               <div className="stat-value">{loading ? "—" : apartments.length.toString().padStart(2, "0")}</div>
@@ -813,16 +1650,42 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
               <div className="stat-note">{apartments.length ? `${Math.round((furnishedCount / apartments.length) * 100)}% of listed apartments` : "Ready to welcome residents"}</div>
               <span className="stat-accent accent-furnished" />
             </article>
+            <article className="stat-card">
+              <div className="stat-top"><span className="stat-icon stat-icon-sand"><Building2 size={17} /></span><span className="stat-label">UNFURNISHED</span></div>
+              <div className="stat-value">{loading ? "—" : unfurnishedCount.toString().padStart(2, "0")}</div>
+              <div className="stat-note">{apartments.length ? `${Math.round((unfurnishedCount / apartments.length) * 100)}% of listed apartments` : "No apartments listed yet"}</div>
+              <span className="stat-accent accent-room" />
+            </article>
+            <article className="stat-card">
+              <div className="stat-top"><span className="stat-icon stat-icon-sage"><Users size={17} /></span><span className="stat-label">OCCUPIED</span></div>
+              <div className="stat-value">{loading || tenantsLoading || tenantsError ? "—" : occupiedApartmentCount.toString().padStart(2, "0")}</div>
+              <div className="stat-note">Tenant stay includes today</div>
+              <span className="stat-accent accent-furnished" />
+            </article>
+            <article className="stat-card">
+              <div className="stat-top"><span className="stat-icon stat-icon-sand"><DoorOpen size={17} /></span><span className="stat-label">NO ACTIVE STAY</span></div>
+              <div className="stat-value">{loading || tenantsLoading || tenantsError ? "—" : noActiveStayCount.toString().padStart(2, "0")}</div>
+              <div className="stat-note">No current tenant stay recorded</div>
+              <span className="stat-accent accent-room" />
+            </article>
           </section>
 
-          {!loading && !error && !tenantsLoading && !tenantsError && apartments.length > 0 && (
-            <section className="listing-section owner-analytics-section" aria-label="Tenant and financial visualizations">
-              <div className="section-heading">
-                <div>
-                  <div className="section-kicker">PORTFOLIO OVERVIEW</div>
-                  <h2>Unit income &amp; resident insights</h2>
-                  <p>Recorded rent by unit and resident stay dates, not payment collections.</p>
-                </div>
+          <section className="listing-section owner-analytics-section" aria-label="Monthly rental income by apartment unit">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">MONTHLY RENTAL INCOME</div>
+                <h2>Income by apartment unit</h2>
+                <p>Recorded tenant rent for the selected month, grouped by apartment unit.</p>
+              </div>
+              <div className="owner-overview-actions">
+                <label className="owner-finance-month form-field">
+                  <span>Reporting month</span>
+                  <input
+                    type="month"
+                    value={selectedFinancialMonth}
+                    onChange={(event) => setSelectedFinancialMonth(event.target.value || getCurrentMonthInput())}
+                  />
+                </label>
                 <button
                   className="secondary-button"
                   type="button"
@@ -833,12 +1696,370 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
                   {portfolioReportLoading ? "Preparing report..." : "Download portfolio report"}
                 </button>
               </div>
-              {portfolioReportError && <div className="alert error-alert" role="alert">{portfolioReportError}</div>}
-              <OwnerVisualizations apartments={apartments} tenants={tenants} />
-            </section>
+            </div>
+            {error && <div className="alert error-alert" role="alert"><span>{error}</span><button type="button" onClick={loadApartments}>Try again</button></div>}
+            {tenantsError && <div className="alert error-alert" role="alert"><span>{tenantsError}</span><button type="button" onClick={loadTenants}>Try again</button></div>}
+            {portfolioReportError && <div className="alert error-alert" role="alert">{portfolioReportError}</div>}
+            {loading || tenantsLoading ? (
+              <div className="empty-state"><div className="spinner" />Loading apartment income...</div>
+            ) : error || tenantsError ? null : (
+              <ApartmentIncomeChart
+                apartments={apartments}
+                tenants={tenants}
+                month={selectedFinancialMonth}
+                incomeData={monthlyApartmentIncome}
+              />
+            )}
+          </section>
+
+          <section className="listing-section owner-income-highlights-section" aria-label="Monthly apartment income highlights and result">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">MONTHLY SUMMARY</div>
+                <h2>Income highlights</h2>
+                <p>Highest and lowest apartment income, plus the month's net result for {selectedFinancialMonth}.</p>
+              </div>
+            </div>
+            {loading || tenantsLoading || expensesLoading ? (
+              <div className="empty-state"><div className="spinner" />Calculating monthly summary...</div>
+            ) : error || tenantsError || expensesError ? (
+              <div>
+                {error && <div className="alert error-alert" role="alert"><span>{error}</span><button type="button" onClick={loadApartments}>Try again</button></div>}
+                {tenantsError && <div className="alert error-alert" role="alert"><span>{tenantsError}</span><button type="button" onClick={loadTenants}>Try again</button></div>}
+                {expensesError && <div className="alert error-alert" role="alert"><span>{expensesError}</span><button type="button" onClick={loadExpenses}>Try again</button></div>}
+              </div>
+            ) : (
+              <div className="owner-income-highlights-grid">
+                <article className="owner-income-highlight-card">
+                  <span className="section-kicker">TOP PERFORMERS</span>
+                  <h3>3 highest income units</h3>
+                  {highestIncomeApartments.length ? (
+                    <ol className="owner-income-ranking-list">
+                      {highestIncomeApartments.map((apartment, index) => (
+                        <li key={apartment.apartmentId}>
+                          <span className="owner-income-rank">{index + 1}</span>
+                          <span className="owner-income-rank-name">{apartment.apartmentName}</span>
+                          <strong>{formatFinancialCents(apartment.incomeCents)}</strong>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p className="owner-income-empty-note">No apartment units to rank.</p>}
+                </article>
+                <article className="owner-income-highlight-card">
+                  <span className="section-kicker">LOWEST INCOME</span>
+                  <h3>3 lowest income units</h3>
+                  {lowestIncomeApartments.length ? (
+                    <ol className="owner-income-ranking-list">
+                      {lowestIncomeApartments.map((apartment, index) => (
+                        <li key={apartment.apartmentId}>
+                          <span className="owner-income-rank">{index + 1}</span>
+                          <span className="owner-income-rank-name">{apartment.apartmentName}</span>
+                          <strong>{formatFinancialCents(apartment.incomeCents)}</strong>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p className="owner-income-empty-note">No apartment units to rank.</p>}
+                </article>
+                <article className={`owner-income-highlight-card owner-income-result-card ${monthlyProfitLossCents < 0n ? "loss" : "profit"}`}>
+                  <span className="section-kicker">MONTHLY RESULT</span>
+                  <h3>{monthlyProfitLossCents < 0n ? "Loss" : monthlyProfitLossCents > 0n ? "Profit" : "Break-even"}</h3>
+                  <strong>{formatFinancialCents(monthlyProfitLossCents < 0n ? -monthlyProfitLossCents : monthlyProfitLossCents)}</strong>
+                  <p>Recorded result for {selectedFinancialMonth}</p>
+                </article>
+              </div>
+            )}
+          </section>
+
+            </>
           )}
 
-          <section className="listing-section">
+          {(activePage === "income" || activePage === "profit-loss") && (
+          <section className="listing-section owner-finance-section owner-finance-page" aria-label={activePage === "income" ? "Income from tenant records" : "Monthly loss or profit"}>
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">FINANCIAL OVERVIEW</div>
+                <h2>{activePage === "income" ? "Income" : "Loss/Profit"}</h2>
+                <p>{activePage === "income" ? "Income from tenant stays overlapping your selected date range." : "Monthly recorded tenant rent compared with all property expenses."}</p>
+              </div>
+              {activePage === "income" ? (
+                <div className="owner-income-date-range" aria-label="Income date range filters">
+                  <label className="owner-income-date-field form-field">
+                    <span>From date</span>
+                    <input
+                      type="date"
+                      aria-label="Income start date"
+                      value={incomeDateFrom}
+                      max={incomeDateTo || undefined}
+                      onChange={(event) => setIncomeDateFrom(event.target.value)}
+                    />
+                  </label>
+                  <label className="owner-income-date-field form-field">
+                    <span>To date</span>
+                    <input
+                      type="date"
+                      aria-label="Income end date"
+                      value={incomeDateTo}
+                      min={incomeDateFrom || undefined}
+                      onChange={(event) => setIncomeDateTo(event.target.value)}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="owner-finance-header-actions">
+                  <label className="owner-finance-month form-field">
+                    <span>Reporting month</span>
+                    <input
+                      type="month"
+                      value={selectedFinancialMonth}
+                      onChange={(event) => setSelectedFinancialMonth(event.target.value || getCurrentMonthInput())}
+                    />
+                  </label>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={downloadProfitLossReport}
+                    disabled={profitLossReportLoading || financialDataLoading || Boolean(financialDataError)}
+                  >
+                    <FileDown size={16} />
+                    {profitLossReportLoading ? "Preparing PDF..." : "Download PDF report"}
+                  </button>
+                </div>
+              )}
+            </div>
+            {tenantsError && (
+              <div className="alert error-alert" role="alert">
+                <span>{tenantsError}</span><button type="button" onClick={loadTenants}>Try again</button>
+              </div>
+            )}
+            {activePage === "profit-loss" && expensesError && (
+              <div className="alert error-alert" role="alert">
+                <span>{expensesError}</span><button type="button" onClick={loadExpenses}>Try again</button>
+              </div>
+            )}
+            {activePage === "profit-loss" && profitLossReportError && (
+              <div className="alert error-alert" role="alert">{profitLossReportError}</div>
+            )}
+            {activePage === "income" && incomeDateRangeInvalid && (
+              <div className="alert error-alert" role="alert">Select a valid start and end date range.</div>
+            )}
+            <div className="owner-finance-panels owner-finance-panels-single">
+              {activePage === "income" && (
+              <article className="owner-finance-panel" id="income">
+                <div className="owner-finance-panel-heading">
+                  <div><span className="section-kicker">INCOME</span><h3>Recorded tenant rent</h3></div>
+                </div>
+                <div className="owner-income-total-highlight">
+                  <span>Filtered income: {formatTenantDate(incomeDateFrom)} to {formatTenantDate(incomeDateTo)}</span>
+                  <strong>{tenantsLoading || tenantsError || incomeDateRangeInvalid ? "—" : formatFinancialCents(filteredIncomeTotalCents)}</strong>
+                </div>
+                <p className="owner-finance-note">
+                  Full recorded monthly rent for tenants whose stay overlaps this date range. This is not confirmation of payment received.
+                </p>
+                <div className="owner-income-table-toolbar">
+                  <label className="search-box">
+                    <Search size={17} />
+                    <input
+                      type="search"
+                      placeholder="Search tenant or apartment..."
+                      aria-label="Search income by tenant or apartment"
+                      value={incomeSearch}
+                      onChange={(event) => setIncomeSearch(event.target.value)}
+                    />
+                  </label>
+                  <label className="owner-income-apartment-filter form-field">
+                    <span>Apartment unit</span>
+                    <select
+                      aria-label="Filter income by apartment unit"
+                      value={incomeApartmentFilter}
+                      onChange={(event) => setIncomeApartmentFilter(event.target.value)}
+                    >
+                      <option value="">All apartment units</option>
+                      {apartments.map((apartment) => (
+                        <option key={apartment.apartment_id} value={apartment.apartment_id}>
+                          {apartment.apartment_name} (#{apartment.apartment_id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="secondary-button owner-income-report-button"
+                    type="button"
+                    onClick={downloadIncomeReport}
+                    disabled={incomeReportLoading || tenantsLoading || Boolean(tenantsError) || loading || incomeDateRangeInvalid}
+                  >
+                    <FileDown size={15} />
+                    {incomeReportLoading ? "Preparing PDF..." : "Download PDF report"}
+                  </button>
+                  <span className="results-count">{filteredIncomeRecords.length} {filteredIncomeRecords.length === 1 ? "record" : "records"}</span>
+                </div>
+                {incomeReportError && <div className="alert error-alert" role="alert">{incomeReportError}</div>}
+                <div className="table-scroll owner-finance-table-scroll">
+                  <table>
+                    <thead><tr><th>TENANT</th><th>APARTMENT</th><th>MONTHLY RENT</th></tr></thead>
+                    <tbody>
+                      {tenantsLoading ? (
+                        <tr><td colSpan="3"><div className="empty-state"><div className="spinner" />Loading tenant records...</div></td></tr>
+                      ) : tenantsError ? (
+                        <tr><td colSpan="3"><div className="empty-state">Tenant income could not be loaded.</div></td></tr>
+                      ) : filteredIncomeRecords.length ? filteredIncomeRecords.map((tenant) => (
+                        <tr key={tenant.tenant_id}>
+                          <td>{tenant.full_name}</td>
+                          <td>{tenant.apartment_name}</td>
+                          <td><strong>{formatReportAmount(tenant.rent_amount)}</strong></td>
+                        </tr>
+                      )) : (
+                        <tr><td colSpan="3"><div className="empty-state">{incomeDateRangeInvalid ? "Select a valid date range to view income." : incomeDateRangeRecords.length ? "No income records match the selected filters." : "No tenant stays overlap the selected date range."}</div></td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+              )}
+
+              {activePage === "profit-loss" && (
+              <article className="owner-finance-panel" id="profit-loss">
+                <div className="owner-finance-panel-heading">
+                  <div><span className="section-kicker">LOSS / PROFIT</span><h3>Recorded monthly result</h3></div>
+                  <span className={`owner-finance-result ${monthlyProfitLossCents < 0n && !financialDataLoading && !financialDataError ? "loss" : "profit"}`}>
+                    {financialDataLoading || financialDataError ? "—" : formatFinancialCents(monthlyProfitLossCents)}
+                  </span>
+                </div>
+                <p className="owner-finance-note">Recorded tenant rent minus all expenses dated in {selectedFinancialMonth}. This is an estimate, not an accounting statement.</p>
+                <dl className="owner-finance-breakdown">
+                  <div><dt>Recorded tenant rent</dt><dd>{tenantsLoading || tenantsError ? "—" : formatFinancialCents(monthlyRentIncomeCents)}</dd></div>
+                  <div><dt>All recorded expenses</dt><dd>{financialDataLoading || expensesError ? "—" : formatFinancialCents(monthlyExpenseTotalCents)}</dd></div>
+                  <div className={`owner-finance-net ${monthlyProfitLossCents < 0n && !financialDataLoading && !financialDataError ? "loss" : ""}`}>
+                    <dt>{monthlyResultLabel}</dt>
+                    <dd>{financialDataLoading || financialDataError ? "—" : formatFinancialCents(monthlyProfitLossCents < 0n ? -monthlyProfitLossCents : monthlyProfitLossCents)}</dd>
+                  </div>
+                </dl>
+              </article>
+              )}
+            </div>
+          </section>
+          )}
+
+          {activePage === "expenses" && (
+          <section className="listing-section owner-expenses-section" id="expenses" aria-label="Expense records">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">PROPERTY COSTS</div>
+                <h2>Expenses <span className="heading-count">{expenses.length}</span></h2>
+                <p>Search and review all recorded property expenses.</p>
+              </div>
+              <button className="primary-button owner-expense-create-button" type="button" onClick={openExpenseCreateModal}>
+                <Plus size={17} /> Register expense
+              </button>
+            </div>
+            {expensesError && (
+              <div className="alert error-alert" role="alert">
+                <span>{expensesError}</span><button type="button" onClick={loadExpenses}>Try again</button>
+              </div>
+            )}
+            {expensesNotice && <div className="message-notice" role="status">{expensesNotice}</div>}
+            <div className="owner-expense-filters">
+              <label className="search-box owner-expense-search">
+                <Search size={17} />
+                <input
+                  type="search"
+                  placeholder="Search expense name..."
+                  aria-label="Search expense name"
+                  value={expenseSearch}
+                  onChange={(event) => setExpenseSearch(event.target.value)}
+                />
+              </label>
+              <label className="form-field owner-expense-date-filter">
+                <span>From date</span>
+                <input type="date" value={expenseDateFrom} onChange={(event) => setExpenseDateFrom(event.target.value)} />
+              </label>
+              <label className="form-field owner-expense-date-filter">
+                <span>To date</span>
+                <input type="date" value={expenseDateTo} onChange={(event) => setExpenseDateTo(event.target.value)} />
+              </label>
+              <button
+                className="secondary-button owner-expense-clear-filters"
+                type="button"
+                onClick={() => { setExpenseSearch(""); setExpenseDateFrom(""); setExpenseDateTo(""); }}
+                disabled={!expenseSearch && !expenseDateFrom && !expenseDateTo}
+              >
+                Clear filters
+              </button>
+            </div>
+            {expenseDateRangeInvalid && (
+              <div className="alert error-alert" role="alert">From date must be on or before the To date.</div>
+            )}
+            <div className="table-card owner-expense-table-card">
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr><th>DATE</th><th>EXPENSE NAME</th><th>AMOUNT</th><th>RECEIPT</th><th className="actions-heading">ACTIONS</th></tr>
+                  </thead>
+                  <tbody>
+                    {expensesLoading ? (
+                      <tr><td colSpan="5"><div className="empty-state"><div className="spinner" />Loading expenses...</div></td></tr>
+                    ) : filteredExpenses.length ? filteredExpenses.map((expense) => (
+                      <tr key={expense.expense_id}>
+                        <td>{formatTenantDate(expense.expense_date)}</td>
+                        <td>{expense.description}</td>
+                        <td><strong>{formatReportAmount(expense.amount)}</strong></td>
+                        <td>{expense.receipt_filename ? "Attached" : "—"}</td>
+                        <td>
+                          <div className="owner-expense-row-actions">
+                          <button
+                            className="secondary-button owner-expense-details-button"
+                            type="button"
+                            disabled={deletingExpenseId === String(expense.expense_id)}
+                            onClick={() => {
+                              setExpenseDetails(expense);
+                              setExpenseReceiptFile(null);
+                              setExpenseReceiptError("");
+                              setExpensesNotice("");
+                            }}
+                          >
+                            <Eye size={14} /> View details
+                          </button>
+                          <button
+                            className="row-action"
+                            type="button"
+                            aria-label={`Edit ${expense.description} expense`}
+                            title="Edit expense"
+                            disabled={deletingExpenseId === String(expense.expense_id) || expenseSaving}
+                            onClick={() => editExpense(expense)}
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          <button
+                            className="row-action delete-action"
+                            type="button"
+                            aria-label={`Delete ${expense.description} expense`}
+                            title="Delete expense"
+                            disabled={deletingExpenseId === String(expense.expense_id) || expenseSaving}
+                            onClick={() => deleteExpense(expense)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )) : (
+                      <tr><td colSpan="5">
+                        <div className="empty-state">
+                          <strong>{expenses.length ? "No expenses match these filters" : "No expenses recorded yet"}</strong>
+                          <span>{expenses.length ? "Try another expense name or date range." : "Use Register expense to add the first record."}</span>
+                        </div>
+                      </td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+          )}
+
+          {activePage === "media" && <ImageManager isPage />}
+
+          {activePage === "apartments" && (
+          <section className="listing-section" id="apartments">
             <div className="section-heading">
               <div>
                 <div className="section-kicker">PROPERTY DIRECTORY</div>
@@ -928,7 +2149,9 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
             </div>
             <div className="privacy-note"><Check size={14} /> Apartment details are stored in your PostgreSQL database.</div>
           </section>
+          )}
 
+          {activePage === "tenants" && (
           <section className="listing-section" id="tenants">
             <div className="section-heading">
               <div>
@@ -1002,7 +2225,9 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
               </div>
             )}
           </section>
+          )}
 
+          {activePage === "users" && (
           <section className="listing-section" id="users">
             <div className="section-heading">
               <div>
@@ -1165,14 +2390,18 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
               </div>
             )}
           </section>
+          )}
 
+          {activePage === "resident-chats" && (
           <section className="listing-section">
             <ResidentOwnerChat
               user={user}
               residents={users.filter((account) => account.role === "resident")}
             />
           </section>
+          )}
 
+          {activePage === "messages" && (
           <section className="listing-section" id="messages">
             <div className="section-heading">
               <div>
@@ -1269,6 +2498,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
               </div>
             )}
           </section>
+          )}
 
           <footer className="page-footer"><span>© {new Date().getFullYear()} WEST WIND APARTMENT</span><span>Made for a better place to call home <span className="footer-heart">♥</span></span></footer>
         </div>
@@ -1308,10 +2538,139 @@ function OwnerDashboard({ user, onNavigate, onSignOut }) {
           </section>
         </div>
       )}
-      {imageManagerOpen && (
-        <ImageManager
-          onClose={() => setImageManagerOpen(false)}
-        />
+      {expenseModalOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !expenseSaving) closeExpenseModal(); }}>
+          <section className="modal owner-expense-modal" role="dialog" aria-modal="true" aria-labelledby="expense-modal-title">
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">{editingExpenseId ? "UPDATE RECORD" : "NEW RECORD"}</span>
+                <h2 id="expense-modal-title">{editingExpenseId ? "Edit expense" : "Register expense"}</h2>
+                <p>Save the expense details and optionally attach a receipt.</p>
+              </div>
+              <button className="icon-button close-modal" type="button" onClick={closeExpenseModal} aria-label="Close expense form" disabled={expenseSaving}>
+                <X size={19} />
+              </button>
+            </div>
+            <form id="expense-form" onSubmit={saveExpense}>
+              <div className="owner-expense-form-fields">
+                <label className="form-field">
+                  <span>Expense name <i>*</i></span>
+                  <input
+                    type="text"
+                    maxLength="160"
+                    required
+                    value={expenseForm.description}
+                    onChange={(event) => setExpenseForm((current) => ({ ...current, description: event.target.value }))}
+                    placeholder="e.g. Plumbing repair"
+                  />
+                </label>
+                <div className="owner-expense-form-row">
+                  <label className="form-field">
+                    <span>Amount <i>*</i></span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      max="9999999999.99"
+                      step="0.01"
+                      required
+                      value={expenseForm.amount}
+                      onChange={(event) => setExpenseForm((current) => ({ ...current, amount: event.target.value }))}
+                      placeholder="0.00"
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Date <i>*</i></span>
+                    <input
+                      type="date"
+                      required
+                      value={expenseForm.expense_date}
+                      onChange={(event) => setExpenseForm((current) => ({ ...current, expense_date: event.target.value }))}
+                    />
+                  </label>
+                </div>
+                <label className="form-field">
+                  <span>Receipt (optional)</span>
+                  <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={handleExpenseReceiptChange} />
+                  <small>{expenseReceiptFile ? `Selected: ${expenseReceiptFile.name}` : "PDF, JPEG, PNG, or WebP; up to 10 MB."}</small>
+                </label>
+              </div>
+              {expenseReceiptError && <div className="alert error-alert modal-error" role="alert">{expenseReceiptError}</div>}
+              {expenseModalError && <div className="alert error-alert modal-error" role="alert">{expenseModalError}</div>}
+              <div className="modal-actions">
+                <button type="button" className="cancel-button" onClick={closeExpenseModal} disabled={expenseSaving}>Cancel</button>
+                <button type="submit" className="primary-button" disabled={expenseSaving}>
+                  {expenseSaving ? "Saving..." : <><Check size={17} /> {editingExpenseId ? "Save changes" : "Register expense"}</>}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {expenseDetails && (
+        <div className="modal-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !expenseReceiptUploading) {
+            setExpenseDetails(null);
+            setExpenseReceiptFile(null);
+          }
+        }}>
+          <section className="modal owner-expense-details-modal" role="dialog" aria-modal="true" aria-labelledby="expense-details-title">
+            <div className="modal-header">
+              <div>
+                <span className="modal-kicker">EXPENSE DETAILS</span>
+                <h2 id="expense-details-title">{expenseDetails.description}</h2>
+                <p>Recorded {formatTenantDate(expenseDetails.expense_date)}</p>
+              </div>
+              <button
+                className="icon-button close-modal"
+                type="button"
+                onClick={() => { setExpenseDetails(null); setExpenseReceiptFile(null); }}
+                aria-label="Close expense details"
+                disabled={expenseReceiptUploading}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <dl className="owner-expense-detail-grid">
+              <div><dt>Expense name</dt><dd>{expenseDetails.description}</dd></div>
+              <div><dt>Amount</dt><dd>{formatReportAmount(expenseDetails.amount)}</dd></div>
+              <div><dt>Date</dt><dd>{formatTenantDate(expenseDetails.expense_date)}</dd></div>
+            </dl>
+            <div className="owner-expense-receipt-details">
+              <div>
+                <span className="section-kicker">RECEIPT</span>
+                {expenseDetails.receipt_filename ? (
+                  <a
+                    className="owner-expense-receipt-link"
+                    href={`${API_URL}/expenses/${expenseDetails.expense_id}/receipt`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {expenseDetails.receipt_filename} · Download receipt
+                  </a>
+                ) : <p>No receipt attached.</p>}
+              </div>
+              <form className="owner-expense-receipt-form" onSubmit={saveExpenseReceipt}>
+                <label className="form-field">
+                  <span>{expenseDetails.receipt_filename ? "Replace receipt (optional)" : "Attach receipt (optional)"}</span>
+                  <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={handleExpenseReceiptChange} />
+                  <small>{expenseReceiptFile ? `Selected: ${expenseReceiptFile.name}` : "PDF, JPEG, PNG, or WebP; up to 10 MB."}</small>
+                </label>
+                {expenseReceiptError && <div className="alert error-alert" role="alert">{expenseReceiptError}</div>}
+                <button className="secondary-button" type="submit" disabled={!expenseReceiptFile || expenseReceiptUploading}>
+                  {expenseReceiptUploading ? "Uploading..." : expenseDetails.receipt_filename ? "Replace receipt" : "Upload receipt"}
+                </button>
+              </form>
+            </div>
+            <div className="modal-actions">
+              <button className="user-delete-button" type="button" onClick={() => deleteExpense(expenseDetails)} disabled={deletingExpenseId === String(expenseDetails.expense_id) || expenseReceiptUploading}>
+                <Trash2 size={15} /> Delete
+              </button>
+              <button className="secondary-button" type="button" onClick={() => editExpense(expenseDetails)} disabled={expenseReceiptUploading}>
+                <Pencil size={15} /> Edit expense
+              </button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

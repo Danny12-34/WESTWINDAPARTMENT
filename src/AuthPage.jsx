@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { ArrowLeft, Building2, LogIn, UserPlus } from "lucide-react";
+import { ArrowLeft, LogIn, UserPlus } from "lucide-react";
+import westWindLogo from "./assets/west-wind-logo.png";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -39,7 +40,7 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
       </button>
       <section className="auth-card">
         <a className="auth-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/"); }}>
-          <span className="brand-mark"><Building2 size={21} /></span>
+          <span className="brand-mark"><img className="brand-logo" src={westWindLogo} alt="" /></span>
           <span><strong>WEST WIND APARTMENT</strong></span>
         </a>
         <div className="auth-heading">

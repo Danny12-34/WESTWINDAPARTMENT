@@ -1,5 +1,6 @@
 import React from "react";
 import { formatTenantDate, toTenantDateInput } from "./tenantUtils.js";
+import { formatFinancialCents, getMonthlyIncomeByApartment } from "./financialUtils.js";
 
 function formatAmount(value) {
   return Number(value || 0).toLocaleString(undefined, {
@@ -136,17 +137,108 @@ export function getApartmentIncomeData(apartments, tenants) {
   return [...summaries.values()];
 }
 
-export function OwnerVisualizations({ apartments, tenants }) {
+export function ApartmentIncomeChart({ apartments, tenants, month, incomeData }) {
+  const data = incomeData || getMonthlyIncomeByApartment(apartments, tenants, month);
+  if (!data.length) {
+    return (
+      <div className="empty-state owner-income-chart-empty">
+        <strong>No apartment units to chart</strong>
+        <span>Add an apartment unit to see its recorded monthly rent.</span>
+      </div>
+    );
+  }
+
+  const largestIncome = data.reduce(
+    (largest, item) => item.incomeCents > largest ? item.incomeCents : largest,
+    0n,
+  );
+  const axisMaximum = largestIncome === 0n
+    ? 100n
+    : ((largestIncome + 99n) / 100n) * 100n;
+  const chartWidth = Math.max(760, data.length * 120 + 120);
+  const chartHeight = 360;
+  const plotLeft = 86;
+  const plotRight = chartWidth - 28;
+  const plotTop = 24;
+  const plotHeight = 242;
+  const plotWidth = plotRight - plotLeft;
+  const unitWidth = plotWidth / data.length;
+  const barWidth = Math.min(58, unitWidth * 0.52);
+  const baseline = plotTop + plotHeight;
+
+  return (
+    <div className="owner-income-chart-scroll">
+      <svg
+        className="owner-income-chart"
+        viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+        role="img"
+        aria-label={`Recorded monthly rent by apartment unit for ${month}. The horizontal axis shows apartment units and the vertical axis shows rent amounts.`}
+        style={{ width: "100%", minWidth: `${chartWidth}px` }}
+      >
+        <title>Recorded monthly rent by apartment unit for {month}</title>
+        {Array.from({ length: 5 }, (_, index) => {
+          const y = plotTop + (plotHeight * index) / 4;
+          const amount = (axisMaximum * BigInt(4 - index)) / 4n;
+          return (
+            <g className="owner-income-gridline" key={index}>
+              <line x1={plotLeft} y1={y} x2={plotRight} y2={y} />
+              <text x={plotLeft - 12} y={y + 4} textAnchor="end">
+                {formatFinancialCents(amount)}
+              </text>
+            </g>
+          );
+        })}
+        <line className="owner-income-axis" x1={plotLeft} y1={plotTop} x2={plotLeft} y2={baseline} />
+        <line className="owner-income-axis" x1={plotLeft} y1={baseline} x2={plotRight} y2={baseline} />
+        <text
+          className="owner-income-axis-title"
+          x="17"
+          y={plotTop + plotHeight / 2}
+          textAnchor="middle"
+          transform={`rotate(-90 17 ${plotTop + plotHeight / 2})`}
+        >
+          Monthly rent
+        </text>
+        {data.map((item, index) => {
+          const center = plotLeft + unitWidth * (index + 0.5);
+          const barHeight = Number(item.incomeCents) / Number(axisMaximum) * plotHeight;
+          const label = item.apartmentName.length > 17
+            ? `${item.apartmentName.slice(0, 15)}…`
+            : item.apartmentName;
+          return (
+            <g className="owner-income-bar-group" key={item.apartmentId}>
+              <title>{`${item.apartmentName}: ${formatFinancialCents(item.incomeCents)}`}</title>
+              <rect
+                className="owner-income-bar"
+                x={center - barWidth / 2}
+                y={baseline - barHeight}
+                width={barWidth}
+                height={barHeight}
+                rx="4"
+              />
+              <text className="owner-income-value" x={center} y={baseline - barHeight - 8} textAnchor="middle">
+                {formatFinancialCents(item.incomeCents)}
+              </text>
+              <text className="owner-income-unit" x={center} y={baseline + 22} textAnchor="middle">
+                {label}
+              </text>
+            </g>
+          );
+        })}
+        <text className="owner-income-axis-title" x={(plotLeft + plotRight) / 2} y={chartHeight - 9} textAnchor="middle">
+          Apartment unit
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+export function OwnerVisualizations({ tenants }) {
   const totals = tenants.reduce((current, tenant) => ({
     rent: current.rent + (Number(tenant.rent_amount) || 0),
     deposit: current.deposit + (Number(tenant.security_deposit) || 0),
     total: current.total + (Number(tenant.total_amount) || 0),
   }), { rent: 0, deposit: 0, total: 0 });
-  const unitIncome = getApartmentIncomeData(apartments, tenants);
-  const maximumUnitRent = unitIncome.reduce(
-    (maximum, unit) => Math.max(maximum, unit.currentRent, unit.upcomingRent, unit.undatedRent),
-    0,
-  );
   const stayCounts = tenants.reduce((counts, tenant) => {
     const { status } = getStayProgress(tenant.arrival_date, tenant.departure_date);
     if (status === "In progress") counts.active += 1;
@@ -202,54 +294,6 @@ export function OwnerVisualizations({ apartments, tenants }) {
         </div>
       </article>
 
-      <article className="resident-visual-card owner-unit-income-card">
-        <div className="resident-visual-heading">
-          <div><span className="resident-eyebrow">UNIT BREAKDOWN</span><h2>Recorded rent by apartment</h2></div>
-          <span className="resident-visual-caption">{apartments.length} units</span>
-        </div>
-        <p className="owner-income-disclaimer">Recorded rent amounts by stay dates; this is not a payment or collection history.</p>
-        <div className="owner-unit-income-list" role="list" aria-label="Recorded rent by apartment unit">
-          {unitIncome.map((unit) => (
-            <div className="owner-unit-income-item" key={unit.apartment.apartment_id} role="listitem">
-              <div className="owner-unit-income-title">
-                <strong>#{unit.apartment.apartment_id} · {unit.apartment.apartment_name}</strong>
-                <span>{unit.tenantRecords} linked {unit.tenantRecords === 1 ? "record" : "records"}</span>
-              </div>
-              <IncomeBar
-                label="In stay dates"
-                amount={unit.currentRent}
-                max={maximumUnitRent}
-                kind="current"
-              />
-              <IncomeBar
-                label="Upcoming"
-                amount={unit.upcomingRent}
-                max={maximumUnitRent}
-                kind="upcoming"
-              />
-              <IncomeBar
-                label="Dates unavailable"
-                amount={unit.undatedRent}
-                max={maximumUnitRent}
-                kind="undated"
-              />
-            </div>
-          ))}
-        </div>
-      </article>
-    </div>
-  );
-}
-
-function IncomeBar({ label, amount, max, kind }) {
-  const percentage = max > 0 ? Math.min(100, (amount / max) * 100) : 0;
-  return (
-    <div className="owner-unit-income-row">
-      <span>{label}</span>
-      <div className="owner-unit-income-track">
-        <span className={`owner-unit-income-fill ${kind}`} style={{ width: `${percentage}%` }} />
-      </div>
-      <strong>{formatAmount(amount)}</strong>
     </div>
   );
 }

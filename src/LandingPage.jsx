@@ -14,6 +14,7 @@ import apartmentBedroomWindow from "./assets/BEDROOM-WINDOW.jpeg";
 import apartmentEntryWalkway from "./assets/APARTMENT-COURTYARD.jpeg";
 import apartmentKitchen from "./assets/APARTMENT-KITCHEN.jpeg";
 import apartmentNeighborhood from "./assets/NEIGHBORHOOD-VIEW.jpeg";
+import westWindLogo from "./assets/west-wind-logo.png";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const featuredPhotos = [
@@ -190,7 +191,7 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
       <header className="site-header">
         <a className="site-brand" href="/" onClick={(event) => { event.preventDefault(); navigateFromMenu("/"); }}>
           <span className="site-brand-mark">
-            <Building2 size={21} />
+            <img src={westWindLogo} alt="" />
           </span>
           <span className="site-brand-copy"><strong>WEST WIND APARTMENT</strong></span>
         </a>
