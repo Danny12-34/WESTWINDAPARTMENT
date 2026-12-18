@@ -75,6 +75,12 @@ function App() {
     }
   }, [checkingSession, path, user]);
 
+  useEffect(() => {
+    if (!checkingSession && path === "/resident-dashboard" && !user) {
+      navigate("/login");
+    }
+  }, [checkingSession, path, user]);
+
   function handleAuthenticated(authenticatedUser, authenticatedApartmentId = "") {
     setUser(authenticatedUser);
     setSessionError("");
