@@ -6,6 +6,7 @@ const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 function AuthPage({ mode, onNavigate, onAuthenticated }) {
   const isSignup = mode === "signup";
+  const apartmentId = new URLSearchParams(window.location.search).get("apartment_id") || "";
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,7 +26,7 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not sign in.");
-      onAuthenticated(data.user);
+      onAuthenticated(data.user, apartmentId);
     } catch (requestError) {
       setError(requestError.message || "Could not connect to the server.");
     } finally {
@@ -82,7 +83,11 @@ function AuthPage({ mode, onNavigate, onAuthenticated }) {
         </form>
         <p className="auth-switch">
           {isSignup ? "Already have an account?" : "New to WEST WIND APARTMENT?"}{" "}
-          <button onClick={() => onNavigate(isSignup ? "/login" : "/signup")}>
+          <button onClick={() => onNavigate(
+            isSignup
+              ? apartmentId ? `/login?apartment_id=${encodeURIComponent(apartmentId)}` : "/login"
+              : apartmentId ? `/signup?apartment_id=${encodeURIComponent(apartmentId)}` : "/signup",
+          )}>
             {isSignup ? "Log in" : "Create an account"}
           </button>
         </p>

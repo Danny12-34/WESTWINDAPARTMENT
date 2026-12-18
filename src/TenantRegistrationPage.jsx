@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Building2, LogOut, UserPlus } from "lucide-react";
 import westWindLogo from "./assets/west-wind-logo.png";
+import { findOccupiedRangeConflict, formatTenantDate } from "./tenantUtils.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const genderOptions = ["Male", "Female", "Other", "Prefer not to say"];
 
-function createEmptyForm(user) {
+function createEmptyForm(user, apartmentId = "") {
   return {
     full_name: user.full_name || "",
-    email: "",
-    apartment_id: "",
+    email: user.email || "",
+    apartment_id: apartmentId,
     number_of_adults: "1",
     number_of_children: "0",
     rent_amount: "",
@@ -24,10 +25,13 @@ function createEmptyForm(user) {
 
 function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
   const isOwner = user.role === "owner";
+  const bookingApartmentId = new URLSearchParams(window.location.search).get("apartment_id") || "";
+  const isBooking = !isOwner && Boolean(bookingApartmentId);
   const [apartments, setApartments] = useState([]);
   const [accounts, setAccounts] = useState([]);
-  const [form, setForm] = useState(() => createEmptyForm(user));
+  const [form, setForm] = useState(() => createEmptyForm(user, bookingApartmentId));
   const [existingTenant, setExistingTenant] = useState(null);
+  const [existingBooking, setExistingBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -38,13 +42,18 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
       setError("");
       try {
         const requests = [
-          fetch(`${API_URL}/tenant-apartments`, { credentials: "include" }),
+          fetch(
+            `${API_URL}/${isBooking ? "booking-apartments" : "tenant-apartments"}`,
+            { credentials: "include" },
+          ),
         ];
         if (isOwner) {
           requests.push(
             fetch(`${API_URL}/users`, { credentials: "include" }),
             fetch(`${API_URL}/tenants`, { credentials: "include" }),
           );
+        } else if (isBooking) {
+          requests.push(fetch(`${API_URL}/bookings/me`, { credentials: "include" }));
         } else {
           requests.push(fetch(`${API_URL}/tenants/me`, { credentials: "include" }));
         }
@@ -59,9 +68,30 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
         setApartments(data[0]);
         if (isOwner) {
           const registeredUserIds = new Set(data[2].map((tenant) => String(tenant.user_id)));
-          setAccounts(data[1].filter((account) =>
+          const availableAccounts = data[1].filter((account) =>
             account.role === "resident" && !registeredUserIds.has(String(account.user_id)),
-          ));
+          );
+          setAccounts(availableAccounts);
+          const selectedApartment = data[0].find(
+            (apartment) => String(apartment.apartment_id) === bookingApartmentId,
+          );
+          setForm((current) => ({
+            ...current,
+            apartment_id: bookingApartmentId,
+            rent_amount: selectedApartment?.price || current.rent_amount,
+          }));
+        } else if (isBooking) {
+          setExistingBooking(data[1].booking);
+          const selectedApartment = data[0].find(
+            (apartment) => String(apartment.apartment_id) === bookingApartmentId,
+          );
+          setForm((current) => ({
+            ...current,
+            full_name: user.full_name || current.full_name,
+            email: user.email || current.email,
+            apartment_id: bookingApartmentId,
+            rent_amount: selectedApartment?.price || current.rent_amount,
+          }));
         } else {
           setExistingTenant(data[1].tenant);
           setForm((current) => ({ ...current, email: user.email }));
@@ -74,10 +104,19 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
     }
 
     loadOptions();
-  }, [isOwner, user.email]);
+  }, [isBooking, isOwner, bookingApartmentId, user.email]);
 
   const totalAmount =
     (Number(form.rent_amount) || 0) + (Number(form.security_deposit) || 0);
+  const selectedApartment = apartments.find(
+    (apartment) => String(apartment.apartment_id) === String(form.apartment_id),
+  );
+  const occupiedRanges = selectedApartment?.occupied_ranges || [];
+  const conflictingRange = findOccupiedRangeConflict(
+    form.arrival_date,
+    form.departure_date,
+    occupiedRanges,
+  );
 
   function updateField(event) {
     const { name, value } = event.target;
@@ -90,11 +129,28 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
       }));
       return;
     }
+    if (name === "apartment_id") {
+      const selectedApartment = apartments.find(
+        (apartment) => String(apartment.apartment_id) === value,
+      );
+      setForm((current) => ({
+        ...current,
+        apartment_id: value,
+        rent_amount: selectedApartment?.price || current.rent_amount,
+      }));
+      return;
+    }
     setForm((current) => ({ ...current, [name]: value }));
   }
 
   async function submit(event) {
     event.preventDefault();
+    if (conflictingRange) {
+      setError(
+        `The selected dates overlap an occupied period (${formatTenantDate(conflictingRange.arrival_date)} – ${formatTenantDate(conflictingRange.departure_date)}).`,
+      );
+      return;
+    }
     setSubmitting(true);
     setError("");
     const payload = {
@@ -113,7 +169,7 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
     if (isOwner) payload.email = form.email;
 
     try {
-      const response = await fetch(`${API_URL}/tenants`, {
+      const response = await fetch(isBooking ? `${API_URL}/bookings` : `${API_URL}/tenants`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -121,7 +177,8 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not register tenant.");
-      setExistingTenant(data.tenant);
+      if (isBooking) setExistingBooking(data.booking);
+      else setExistingTenant(data.tenant);
     } catch (submitError) {
       setError(submitError.message || "Could not register tenant.");
     } finally {
@@ -150,9 +207,11 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
         </a>
         <div className="tenant-registration-heading">
           <span className="landing-eyebrow">TENANT DETAILS</span>
-          <h1>{existingTenant ? "Tenant registration complete" : "Register a tenant"}</h1>
+          <h1>{existingBooking ? "Booking submitted" : existingTenant ? "Tenant registration complete" : isBooking ? "Book an apartment" : "Register a tenant"}</h1>
           <p>
-            {existingTenant
+            {existingBooking
+              ? "Your booking is waiting for owner approval."
+              : existingTenant
               ? "Tenant information and apartment details are saved to the property database."
               : isOwner
                 ? "Link a tenant to an existing resident account."
@@ -162,6 +221,15 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
 
         {loading ? (
           <div className="empty-state"><div className="spinner" />Loading registration details...</div>
+        ) : existingBooking ? (
+          <div className="tenant-registration-result" role="status">
+            <strong>{existingBooking.full_name}</strong>
+            <span>{existingBooking.apartment_name} · Unit #{existingBooking.apartment_id}</span>
+            <span>Status: {existingBooking.status}</span>
+            <button className="primary-button" type="button" onClick={() => onNavigate("/booking")}>
+              Return to booking
+            </button>
+          </div>
         ) : existingTenant ? (
           <div className="tenant-registration-result" role="status">
             <strong>{existingTenant.full_name}</strong>
@@ -200,13 +268,13 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
                     ))}
                   </select>
                 ) : (
-                  <input type="email" value={user.email} readOnly />
+                  <input name="email" type="email" value={form.email} readOnly />
                 )}
                 <small>{isOwner ? "The email must belong to an existing resident account." : "This is the email used to create your account."}</small>
               </label>
               <label className="form-field">
                 <span>Apartment unit <i>*</i></span>
-                <select name="apartment_id" required value={form.apartment_id} onChange={updateField}>
+                <select name="apartment_id" required value={form.apartment_id} onChange={updateField} disabled={isBooking}>
                   <option value="">Select an apartment</option>
                   {apartments.map((apartment) => (
                     <option key={apartment.apartment_id} value={apartment.apartment_id}>
@@ -266,7 +334,26 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
                   onChange={updateField}
                 />
               </label>
+              {isBooking && occupiedRanges.length > 0 && (
+                <div className="occupied-range-note">
+                  <strong>Occupied date ranges</strong>
+                  <ul>
+                    {occupiedRanges.map((range) => (
+                      <li key={`${range.arrival_date}-${range.departure_date}`}>
+                        {formatTenantDate(range.arrival_date)} – {formatTenantDate(range.departure_date)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
+            {conflictingRange && (
+              <div className="alert modal-error" role="alert">
+                The selected dates overlap an occupied period (
+                {formatTenantDate(conflictingRange.arrival_date)} – {formatTenantDate(conflictingRange.departure_date)}
+                ).
+              </div>
+            )}
             {error && <div className="alert modal-error" role="alert">{error}</div>}
             {!apartments.length && (
               <div className="alert modal-error" role="alert">
@@ -279,8 +366,17 @@ function TenantRegistrationPage({ user, onNavigate, onSignOut }) {
               </div>
             )}
             <div className="tenant-registration-actions">
-              <button className="primary-button" type="submit" disabled={submitting || !apartments.length || (isOwner && !accounts.length)}>
-                <UserPlus size={16} /> {submitting ? "Registering..." : "Register tenant"}
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={
+                  submitting ||
+                  Boolean(conflictingRange) ||
+                  !apartments.length ||
+                  (isOwner && !accounts.length)
+                }
+              >
+                <UserPlus size={16} /> {submitting ? "Submitting..." : isBooking ? "Submit booking" : "Register tenant"}
               </button>
               <button className="secondary-button" type="button" onClick={onSignOut}>
                 <LogOut size={15} /> Sign out

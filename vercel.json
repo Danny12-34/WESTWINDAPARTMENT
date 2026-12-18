@@ -23,6 +23,18 @@
     {
       "source": "/dashboard",
       "destination": "/index.html"
+    },
+    {
+      "source": "/resident-dashboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tenant-registration",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tenant-details/:path*",
+      "destination": "/index.html"
     }
   ]
 }

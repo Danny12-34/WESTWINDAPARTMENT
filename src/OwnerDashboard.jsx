@@ -54,7 +54,45 @@ const expenseReceiptTypes = new Set([
   "image/webp",
 ]);
 const expenseReceiptMaxBytes = 10 * 1024 * 1024;
-const PAGE_SIZE = 6;
+const apartmentPhotoTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const apartmentPhotoMaxBytes = 5 * 1024 * 1024;
+const PAGE_SIZE = 5;
+
+function useTablePagination(items, resetKey) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+
+  useEffect(() => {
+    setPage(1);
+  }, [resetKey]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, totalPages));
+  }, [totalPages]);
+
+  return {
+    page,
+    setPage,
+    totalPages,
+    visibleItems: items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+  };
+}
+
+function TablePagination({ page, totalPages, setPage, totalItems }) {
+  if (totalPages <= 1) return null;
+  const firstItem = (page - 1) * PAGE_SIZE + 1;
+  const lastItem = Math.min(page * PAGE_SIZE, totalItems);
+  return (
+    <div className="table-footer">
+      <span>Showing <strong>{firstItem}–{lastItem}</strong> of <strong>{totalItems}</strong></span>
+      <div className="pagination">
+        <button className="page-button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)} aria-label="Previous page"><ChevronLeft size={16} /></button>
+        <span className="page-current">{page}</span><span className="page-divider">/</span><span>{totalPages}</span>
+        <button className="page-button" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)} aria-label="Next page"><ChevronRight size={16} /></button>
+      </div>
+    </div>
+  );
+}
 
 const emptyForm = {
   apartment_id: "",
@@ -62,6 +100,7 @@ const emptyForm = {
   apartment_rooms: "",
   type: "Furnished",
   floor: "",
+  price: "",
 };
 
 function getTodayDateInput() {
@@ -831,6 +870,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
   const pageTitle = {
     overview: "Overview",
     apartments: "Apartments",
+    bookings: "Bookings",
     expenses: "Expenses",
     income: "Income",
     media: "Media library",
@@ -868,6 +908,11 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
   const [tenants, setTenants] = useState([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
   const [tenantsError, setTenantsError] = useState("");
+  const [deletingTenantId, setDeletingTenantId] = useState("");
+  const [bookings, setBookings] = useState([]);
+  const [bookingsLoading, setBookingsLoading] = useState(true);
+  const [bookingsError, setBookingsError] = useState("");
+  const [bookingActionId, setBookingActionId] = useState("");
   const [contactMessages, setContactMessages] = useState([]);
   const [contactMessagesLoading, setContactMessagesLoading] = useState(true);
   const [contactMessagesError, setContactMessagesError] = useState("");
@@ -892,6 +937,8 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
   const [modalOpen, setModalOpen] = useState(false);
   const [editingApartment, setEditingApartment] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const [apartmentPhotoFile, setApartmentPhotoFile] = useState(null);
+  const [apartmentPhotoError, setApartmentPhotoError] = useState("");
   const [saving, setSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [financialMenuOpen, setFinancialMenuOpen] = useState(() => isFinancialPage);
@@ -1025,6 +1072,69 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
     } finally {
       setTenantsLoading(false);
     }
+
+  }
+
+  async function deleteTenant(tenant) {
+    if (!window.confirm(`Delete tenant "${tenant.full_name}"? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingTenantId(String(tenant.tenant_id));
+    setTenantsError("");
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+      const response = await fetch(`${API_URL}/tenants/${tenant.tenant_id}`, {
+        method: "DELETE",
+        credentials: "include",
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeoutId);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete tenant.");
+      await loadTenants();
+    } catch (deleteError) {
+      setTenantsError(
+        deleteError.name === "AbortError"
+          ? "The delete request took too long. Please try again."
+          : deleteError.message || "Could not delete tenant.",
+      );
+    } finally {
+      setDeletingTenantId("");
+    }
+  }
+
+  async function loadBookings() {
+    setBookingsLoading(true);
+    setBookingsError("");
+    try {
+      const response = await fetch(`${API_URL}/bookings`, { credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load bookings.");
+      setBookings(data);
+    } catch (loadError) {
+      setBookingsError(loadError.message || "Could not load bookings.");
+    } finally {
+      setBookingsLoading(false);
+    }
+  }
+
+  async function reviewBooking(bookingId, action) {
+    setBookingActionId(String(bookingId));
+    setBookingsError("");
+    try {
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/${action}`, {
+        method: "PATCH",
+        credentials: "include",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Could not ${action} booking.`);
+      await Promise.all([loadBookings(), loadTenants(), loadApartments()]);
+    } catch (reviewError) {
+      setBookingsError(reviewError.message || `Could not ${action} booking.`);
+    } finally {
+      setBookingActionId("");
+    }
   }
 
   useEffect(() => {
@@ -1034,6 +1144,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
     loadUsers();
     loadPasswordResetRequests();
     loadTenants();
+    loadBookings();
     const refreshRequests = window.setInterval(loadPasswordResetRequests, 30000);
     return () => window.clearInterval(refreshRequests);
   }, []);
@@ -1158,13 +1269,30 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
     (page - 1) * PAGE_SIZE,
     page * PAGE_SIZE,
   );
-  const filteredUsers = users.filter((account) => {
+  const filteredUsers = useMemo(() => users.filter((account) => {
     const searchTerm = userSearch.trim().toLowerCase();
     return !searchTerm ||
       account.full_name.toLowerCase().includes(searchTerm) ||
       account.email.toLowerCase().includes(searchTerm) ||
       String(account.user_id).includes(searchTerm);
-  });
+  }), [userSearch, users]);
+
+  const incomePagination = useTablePagination(
+    filteredIncomeRecords,
+    `${incomeDateFrom}|${incomeDateTo}|${incomeApartmentFilter}|${incomeSearch}`,
+  );
+  const expensePagination = useTablePagination(
+    filteredExpenses,
+    `${expenseSearch}|${expenseDateFrom}|${expenseDateTo}`,
+  );
+  const bookingPagination = useTablePagination(bookings, String(bookings.length));
+  const tenantPagination = useTablePagination(tenants, String(tenants.length));
+  const passwordResetPagination = useTablePagination(
+    passwordResetRequests,
+    String(passwordResetRequests.length),
+  );
+  const userPagination = useTablePagination(filteredUsers, `${userSearch}|${users.length}`);
+  const contactPagination = useTablePagination(contactMessages, String(contactMessages.length));
 
   async function changeUserRole(account, role) {
     setUserActionId(String(account.user_id));
@@ -1256,6 +1384,8 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
   function openCreateModal() {
     setEditingApartment(null);
     setForm(emptyForm);
+    setApartmentPhotoFile(null);
+    setApartmentPhotoError("");
     setError("");
     setModalOpen(true);
   }
@@ -1268,7 +1398,10 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
       apartment_rooms: String(apartment.apartment_rooms),
       type: apartment.type,
       floor: String(apartment.floor),
+      price: String(apartment.price ?? ""),
     });
+    setApartmentPhotoFile(null);
+    setApartmentPhotoError("");
     setError("");
     setModalOpen(true);
   }
@@ -1283,6 +1416,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
       apartment_rooms: Number(form.apartment_rooms),
       type: form.type,
       floor: Number(form.floor),
+      price: Number(form.price),
     };
 
     try {
@@ -1299,6 +1433,19 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save apartment.");
+      if (apartmentPhotoFile) {
+        const photoResponse = await fetch(`${API_URL}/apartments/${data.apartment_id}/photo`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": apartmentPhotoFile.type },
+          body: apartmentPhotoFile,
+        });
+        const photoData = await photoResponse.json();
+        if (!photoResponse.ok) {
+          setEditingApartment(data);
+          throw new Error(photoData.error || "Apartment saved, but the photo could not be uploaded.");
+        }
+      }
       setModalOpen(false);
       await loadApartments();
     } catch (saveError) {
@@ -1306,6 +1453,30 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
     } finally {
       setSaving(false);
     }
+
+  }
+
+  function handleApartmentPhotoChange(event) {
+    const file = event.currentTarget.files?.[0] || null;
+    if (!file) {
+      setApartmentPhotoFile(null);
+      setApartmentPhotoError("");
+      return;
+    }
+    if (!apartmentPhotoTypes.has(file.type)) {
+      setApartmentPhotoFile(null);
+      setApartmentPhotoError("Choose a JPEG, PNG, WebP, or GIF photo.");
+      event.currentTarget.value = "";
+      return;
+    }
+    if (file.size > apartmentPhotoMaxBytes) {
+      setApartmentPhotoFile(null);
+      setApartmentPhotoError("Apartment photos must be 5 MB or smaller.");
+      event.currentTarget.value = "";
+      return;
+    }
+    setApartmentPhotoFile(file);
+    setApartmentPhotoError("");
   }
 
   async function uploadExpenseReceipt(expenseId, file) {
@@ -1583,6 +1754,9 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
           <a className={`nav-link ${activePage === "tenants" ? "active" : ""}`} aria-current={activePage === "tenants" ? "page" : undefined} href="/dashboard/tenants" onClick={(event) => { event.preventDefault(); navigateOwnerPage("tenants"); }}>
             <Users size={18} /> <span>Tenants</span><span className="nav-count">{tenants.length}</span>
           </a>
+          <a className={`nav-link ${activePage === "bookings" ? "active" : ""}`} aria-current={activePage === "bookings" ? "page" : undefined} href="/dashboard/bookings" onClick={(event) => { event.preventDefault(); navigateOwnerPage("bookings"); }}>
+            <DoorOpen size={18} /> <span>Bookings</span><span className="nav-count">{bookings.length}</span>
+          </a>
           <a className={`nav-link ${activePage === "messages" ? "active" : ""}`} aria-current={activePage === "messages" ? "page" : undefined} href="/dashboard/messages" onClick={(event) => { event.preventDefault(); navigateOwnerPage("messages"); }}>
             <MessageSquare size={18} /> <span>Contact inbox</span><span className="nav-count">{contactMessages.length}</span>
           </a>
@@ -1628,7 +1802,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
           </div>
         </header>
 
-        <div className="page-wrap">
+        <div className={`page-wrap ${activePage === "tenants" ? "tenant-directory-page" : ""}`}>
           {activePage === "overview" && (
             <>
           <section className="stats-grid" aria-label="Apartment and occupancy summary">
@@ -1901,7 +2075,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                         <tr><td colSpan="3"><div className="empty-state"><div className="spinner" />Loading tenant records...</div></td></tr>
                       ) : tenantsError ? (
                         <tr><td colSpan="3"><div className="empty-state">Tenant income could not be loaded.</div></td></tr>
-                      ) : filteredIncomeRecords.length ? filteredIncomeRecords.map((tenant) => (
+                      ) : filteredIncomeRecords.length ? incomePagination.visibleItems.map((tenant) => (
                         <tr key={tenant.tenant_id}>
                           <td>{tenant.full_name}</td>
                           <td>{tenant.apartment_name}</td>
@@ -1913,6 +2087,12 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={incomePagination.page}
+                  totalPages={incomePagination.totalPages}
+                  setPage={incomePagination.setPage}
+                  totalItems={filteredIncomeRecords.length}
+                />
               </article>
               )}
 
@@ -1997,7 +2177,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                   <tbody>
                     {expensesLoading ? (
                       <tr><td colSpan="5"><div className="empty-state"><div className="spinner" />Loading expenses...</div></td></tr>
-                    ) : filteredExpenses.length ? filteredExpenses.map((expense) => (
+                    ) : filteredExpenses.length ? expensePagination.visibleItems.map((expense) => (
                       <tr key={expense.expense_id}>
                         <td>{formatTenantDate(expense.expense_date)}</td>
                         <td>{expense.description}</td>
@@ -2052,6 +2232,12 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                   </tbody>
                 </table>
               </div>
+              <TablePagination
+                page={expensePagination.page}
+                totalPages={expensePagination.totalPages}
+                setPage={expensePagination.setPage}
+                totalItems={filteredExpenses.length}
+              />
             </div>
           </section>
           )}
@@ -2102,11 +2288,11 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
               <div className="table-scroll">
                 <table>
                   <thead>
-                    <tr><th>APARTMENT</th><th>ROOMS</th><th>FURNISHING</th><th>FLOOR</th><th className="actions-heading">ACTIONS</th></tr>
+                    <tr><th>APARTMENT</th><th>ROOMS</th><th>FURNISHING</th><th>FLOOR</th><th>PRICE</th><th>UNIT STATUS</th><th className="actions-heading">ACTIONS</th></tr>
                   </thead>
                   <tbody>
                     {loading ? (
-                      <tr><td colSpan="5"><div className="empty-state"><div className="spinner" />Loading your apartments...</div></td></tr>
+                      <tr><td colSpan="7"><div className="empty-state"><div className="spinner" />Loading your apartments...</div></td></tr>
                     ) : visibleApartments.length ? visibleApartments.map((apartment) => (
                       <tr key={apartment.apartment_id}>
                         <td>
@@ -2118,6 +2304,8 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                         <td><span className="room-count">{apartment.apartment_rooms}</span><span className="room-label">{apartment.apartment_rooms === 1 ? " room" : " rooms"}</span></td>
                         <td><span className={`type-badge ${apartment.type === "Furnished" ? "badge-furnished" : "badge-unfurnished"}`}><span />{apartment.type}</span></td>
                         <td className="floor-cell">{formatFloor(apartment.floor)}</td>
+                        <td>{Number(apartment.price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td><span className={`type-badge ${apartment.unit_status === "Available" ? "badge-furnished" : "badge-unfurnished"}`}><span />{apartment.unit_status}</span></td>
                         <td>
                           <div className="row-actions">
                             <button className="row-action" aria-label={`Edit ${apartment.apartment_name}`} title="Edit apartment" onClick={() => openEditModal(apartment)}><Pencil size={15} /></button>
@@ -2126,7 +2314,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                         </td>
                       </tr>
                     )) : (
-                      <tr><td colSpan="5">
+                      <tr><td colSpan="7">
                         <div className="empty-state">
                           <span className="empty-icon"><Building2 size={22} /></span>
                           <strong>{apartments.length ? "No apartments match your search" : "Your property story starts here"}</strong>
@@ -2148,6 +2336,83 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
               </div>
             </div>
             <div className="privacy-note"><Check size={14} /> Apartment details are stored in your PostgreSQL database.</div>
+          </section>
+          )}
+
+          {activePage === "bookings" && (
+          <section className="listing-section" id="bookings">
+            <div className="section-heading">
+              <div>
+                <div className="section-kicker">BOOKING APPROVALS</div>
+                <h2>Apartment bookings <span className="heading-count">{bookings.length}</span></h2>
+                <p>Review and approve or reject resident booking requests.</p>
+              </div>
+              <button className="secondary-button" type="button" onClick={loadBookings} disabled={bookingsLoading}>
+                {bookingsLoading ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+
+            {bookingsError && (
+              <div className="alert error-alert" role="alert">
+                <span>{bookingsError}</span><button onClick={loadBookings}>Try again</button>
+              </div>
+            )}
+            {bookingsLoading ? (
+              <div className="empty-state"><div className="spinner" />Loading bookings...</div>
+            ) : bookings.length ? (
+              <div className="table-card booking-table-card">
+                <div className="table-scroll">
+                  <table className="tenant-table booking-table">
+                    <thead><tr><th>RESIDENT</th><th>UNIT</th><th>DATES</th><th>RENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+                    <tbody>
+                      {bookingPagination.visibleItems.map((booking) => (
+                        <tr key={booking.booking_id}>
+                          <td>{booking.full_name}</td>
+                          <td>{booking.apartment_name} · Unit #{booking.apartment_id}</td>
+                          <td>{formatTenantDate(booking.arrival_date)} – {formatTenantDate(booking.departure_date)}</td>
+                          <td>{Number(booking.rent_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td>{booking.status}</td>
+                          <td>
+                            {booking.status === "pending" ? (
+                              <div className="booking-table-actions">
+                                <button
+                                  className="primary-button"
+                                  type="button"
+                                  disabled={bookingActionId === String(booking.booking_id)}
+                                  onClick={() => reviewBooking(booking.booking_id, "approve")}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  className="secondary-button"
+                                  type="button"
+                                  disabled={bookingActionId === String(booking.booking_id)}
+                                  onClick={() => reviewBooking(booking.booking_id, "reject")}
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : "Reviewed"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  page={bookingPagination.page}
+                  totalPages={bookingPagination.totalPages}
+                  setPage={bookingPagination.setPage}
+                  totalItems={bookings.length}
+                />
+              </div>
+            ) : (
+              <div className="empty-state">
+                <span className="empty-icon"><DoorOpen size={22} /></span>
+                <strong>No apartment bookings</strong>
+                <span>Resident booking requests will appear here.</span>
+              </div>
+            )}
           </section>
           )}
 
@@ -2187,7 +2452,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                       </tr>
                     </thead>
                     <tbody>
-                      {tenants.map((tenant) => (
+                      {tenantPagination.visibleItems.map((tenant) => (
                         <tr key={tenant.tenant_id}>
                           <td data-label="Tenant">
                             <div className="user-name-cell">
@@ -2200,19 +2465,42 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                           <td data-label="Security deposit">{Number(tenant.security_deposit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                           <td data-label="Total"><strong>{Number(tenant.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                           <td data-label="Actions">
-                            <button
-                              className="secondary-button tenant-view-button"
-                              type="button"
-                              onClick={() => onNavigate(`/tenant-details/${tenant.tenant_id}`)}
-                            >
-                              <Eye size={14} /> View details
-                            </button>
+                            <div className="tenant-table-actions">
+                              <button
+                                className="secondary-button tenant-view-button"
+                                type="button"
+                                onClick={() => onNavigate(`/tenant-details/${tenant.tenant_id}`)}
+                              >
+                                <Eye size={14} /> View details
+                              </button>
+                              <button
+                                className="secondary-button tenant-table-edit-button"
+                                type="button"
+                                onClick={() => onNavigate(`/tenant-details/${tenant.tenant_id}?edit=1`)}
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                className="secondary-button tenant-delete-button"
+                                type="button"
+                                disabled={deletingTenantId === String(tenant.tenant_id)}
+                                onClick={() => deleteTenant(tenant)}
+                              >
+                                <Trash2 size={14} /> {deletingTenantId === String(tenant.tenant_id) ? "Deleting..." : "Delete"}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={tenantPagination.page}
+                  totalPages={tenantPagination.totalPages}
+                  setPage={tenantPagination.setPage}
+                  totalItems={tenants.length}
+                />
               </div>
             ) : (
               <div className="empty-state">
@@ -2292,7 +2580,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                         <tr><th>RESIDENT</th><th>EMAIL</th><th>REQUESTED</th><th className="actions-heading">ACTIONS</th></tr>
                       </thead>
                       <tbody>
-                        {passwordResetRequests.map((resetRequest) => {
+                        {passwordResetPagination.visibleItems.map((resetRequest) => {
                           const isBusy = passwordResetRequestActionId === String(resetRequest.request_id);
                           return (
                             <tr key={resetRequest.request_id}>
@@ -2325,6 +2613,12 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                       </tbody>
                     </table>
                   </div>
+                  <TablePagination
+                    page={passwordResetPagination.page}
+                    totalPages={passwordResetPagination.totalPages}
+                    setPage={passwordResetPagination.setPage}
+                    totalItems={passwordResetRequests.length}
+                  />
                 </div>
               ) : (
                 <div className="empty-state">There are no pending password reset requests.</div>
@@ -2341,7 +2635,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                       <tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>JOINED</th><th className="actions-heading">ACTIONS</th></tr>
                     </thead>
                     <tbody>
-                      {filteredUsers.map((account) => {
+                      {userPagination.visibleItems.map((account) => {
                         const isCurrentUser = String(account.user_id) === String(user.user_id);
                         const isBusy = userActionId === String(account.user_id);
                         return (
@@ -2381,6 +2675,12 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={userPagination.page}
+                  totalPages={userPagination.totalPages}
+                  setPage={userPagination.setPage}
+                  totalItems={filteredUsers.length}
+                />
               </div>
             ) : (
               <div className="empty-state">
@@ -2432,7 +2732,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                       <tr><th>FROM</th><th>MESSAGE</th><th>RECEIVED</th><th>STATUS</th><th>YOUR REPLY</th></tr>
                     </thead>
                     <tbody>
-                      {contactMessages.map((contactMessage) => {
+                      {contactPagination.visibleItems.map((contactMessage) => {
                         const replyText = replyDrafts[contactMessage.message_id] ?? contactMessage.owner_reply ?? "";
                         return (
                           <tr key={contactMessage.message_id}>
@@ -2488,6 +2788,12 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={contactPagination.page}
+                  totalPages={contactPagination.totalPages}
+                  setPage={contactPagination.setPage}
+                  totalItems={contactMessages.length}
+                />
                 <div className="owner-message-table-note">Replies are saved in this dashboard and are not emailed to the sender.</div>
               </div>
             ) : (
@@ -2517,6 +2823,8 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                 <label className="form-field"><span>Apartment name <i>*</i></span><input name="apartment_name" type="text" maxLength="120" required value={form.apartment_name} onChange={updateField} placeholder="e.g. Garden Suite" /></label>
                 <label className="form-field"><span>Number of rooms <i>*</i></span><input name="apartment_rooms" type="number" min="1" step="1" required value={form.apartment_rooms} onChange={updateField} placeholder="e.g. 3" /></label>
                 <label className="form-field"><span>Floor <i>*</i></span><input name="floor" type="number" min="0" step="1" required value={form.floor} onChange={updateField} placeholder="0 for ground floor" /></label>
+                <label className="form-field"><span>Amount <i>*</i></span><input name="price" type="number" min="0" step="0.01" required value={form.price} onChange={updateField} placeholder="e.g. 500.00" /><small>Amount shown to residents when booking.</small></label>
+                <label className="form-field form-field-wide"><span>Apartment photo</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleApartmentPhotoChange} /><small>{apartmentPhotoFile ? apartmentPhotoFile.name : "Choose a JPEG, PNG, WebP, or GIF photo up to 5 MB."}</small></label>
                 <label className="form-field form-field-wide"><span>Furnishing type <i>*</i></span>
                   <div className="type-options">
                     {["Furnished", "Unfurnished"].map((type) => (
@@ -2530,6 +2838,7 @@ function OwnerDashboard({ user, onNavigate, onSignOut, page: activePage = "overv
                 </label>
               </div>
               {error && modalOpen && <div className="alert modal-error" role="alert">{error}</div>}
+              {apartmentPhotoError && modalOpen && <div className="alert modal-error" role="alert">{apartmentPhotoError}</div>}
               <div className="modal-actions">
                 <button type="button" className="cancel-button" onClick={() => setModalOpen(false)}>Cancel</button>
                 <button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving..." : <><Check size={17} /> {editingApartment ? "Save changes" : "Add apartment"}</>}</button>

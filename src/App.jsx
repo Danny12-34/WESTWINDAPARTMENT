@@ -64,16 +64,30 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!checkingSession && ["/login", "/signup"].includes(path)) {
+    const bookingApartmentId = new URLSearchParams(window.location.search).get("apartment_id");
+    if (
+      !checkingSession &&
+      ["/login", "/signup"].includes(path) &&
+      !bookingApartmentId
+    ) {
       if (user?.role === "owner") navigate("/dashboard");
       if (user?.role === "resident") navigate("/resident-dashboard");
     }
   }, [checkingSession, path, user]);
 
-  function handleAuthenticated(authenticatedUser) {
+  function handleAuthenticated(authenticatedUser, authenticatedApartmentId = "") {
     setUser(authenticatedUser);
     setSessionError("");
-    navigate(authenticatedUser.role === "owner" ? "/dashboard" : "/resident-dashboard");
+    const bookingApartmentId =
+      authenticatedApartmentId ||
+      new URLSearchParams(window.location.search).get("apartment_id");
+    navigate(
+      bookingApartmentId
+        ? `/tenant-registration?apartment_id=${encodeURIComponent(bookingApartmentId)}`
+        : authenticatedUser.role === "owner"
+          ? "/dashboard"
+          : "/resident-dashboard",
+    );
   }
 
   async function handleSignOut() {
@@ -101,7 +115,7 @@ function App() {
     );
   }
 
-  const ownerDashboardRoute = /^\/dashboard(?:\/(apartments|expenses|income|media|messages|profit-loss|resident-chats|tenants|users))?$/.exec(path);
+  const ownerDashboardRoute = /^\/dashboard(?:\/(apartments|bookings|expenses|income|media|messages|profit-loss|resident-chats|tenants|users))?$/.exec(path);
   if (ownerDashboardRoute && user?.role === "owner") {
     return (
       <OwnerDashboard
@@ -122,6 +136,7 @@ function App() {
     return (
       <TenantDetailsPage
         tenantId={tenantDetailsMatch[1]}
+        startEditing={new URLSearchParams(window.location.search).get("edit") === "1"}
         user={user}
         onNavigate={navigate}
         onSignOut={handleSignOut}
@@ -172,7 +187,15 @@ function App() {
         </div>
       )}
       <LandingPage
-        page={path === "/about" ? "about" : path === "/contact" ? "contact" : "home"}
+        page={
+          path === "/about"
+            ? "about"
+            : path === "/contact"
+              ? "contact"
+              : path === "/booking"
+                ? "booking"
+                : "home"
+        }
         user={user}
         notice={
           path.startsWith("/dashboard") || path.startsWith("/tenant-details/")

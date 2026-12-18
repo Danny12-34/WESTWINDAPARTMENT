@@ -18,6 +18,8 @@ import ResidentOwnerChat from "./ResidentOwnerChat.jsx";
 import westWindLogo from "./assets/west-wind-logo.png";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
+const PUBLIC_APP_URL =
+  import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin;
 
 function formatAmount(value) {
   return Number(value).toLocaleString(undefined, {
@@ -36,6 +38,7 @@ function formatFloor(floor) {
 
 function ResidentDashboard({ user, onNavigate, onSignOut }) {
   const [tenant, setTenant] = useState(null);
+  const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [documentLoading, setDocumentLoading] = useState(false);
@@ -59,7 +62,84 @@ function ResidentDashboard({ user, onNavigate, onSignOut }) {
 
   useEffect(() => {
     loadTenant();
+    loadBooking();
   }, []);
+
+  async function loadBooking() {
+    try {
+      const response = await fetch(`${API_URL}/bookings/me`, { credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load your booking.");
+      setBooking(data.booking);
+    } catch {
+      setBooking(null);
+    }
+  }
+
+  async function downloadBookingProof() {
+    if (!booking || booking.status !== "approved") return;
+    setDocumentLoading(true);
+    setDocumentError("");
+    try {
+      const [{ jsPDF }, { default: QRCode }] = await Promise.all([
+        import("jspdf"),
+        import("qrcode"),
+      ]);
+      const residentInformationUrl = new URL("/resident-dashboard", PUBLIC_APP_URL);
+      const qrImage = await QRCode.toDataURL(residentInformationUrl.toString(), {
+        errorCorrectionLevel: "M",
+        margin: 1,
+        width: 280,
+      });
+      const pdf = new jsPDF();
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      pdf.setFillColor(36, 75, 112);
+      pdf.rect(0, 0, pageWidth, 40, "F");
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFontSize(18);
+      pdf.setFont("helvetica", "bold");
+      pdf.text("WEST WIND APARTMENT", 18, 19);
+      pdf.setFontSize(10);
+      pdf.text("APPROVED BOOKING PROOF", 18, 29);
+      pdf.setTextColor(42, 55, 68);
+      pdf.setFontSize(9);
+      pdf.text(`Booking reference: #${booking.booking_id}`, 18, 52);
+      pdf.text(`Approved: ${formatTenantDate(booking.reviewed_at)}`, 18, 59);
+      const rows = [
+        ["Resident", booking.full_name],
+        ["Apartment", `${booking.apartment_name} · Unit #${booking.apartment_id}`],
+        ["Arrival date", formatTenantDate(booking.arrival_date)],
+        ["Departure date", formatTenantDate(booking.departure_date)],
+        ["Monthly rent", formatAmount(booking.rent_amount)],
+        ["Security deposit", formatAmount(booking.security_deposit)],
+        ["Total amount", formatAmount(Number(booking.rent_amount) + Number(booking.security_deposit))],
+      ];
+      let y = 77;
+      rows.forEach(([label, value], index) => {
+        if (index === 4) {
+          pdf.setDrawColor(220, 228, 235);
+          pdf.line(18, y - 6, 192, y - 6);
+        }
+        pdf.setFont("helvetica", index === rows.length - 1 ? "bold" : "normal");
+        pdf.setTextColor(104, 119, 133);
+        pdf.text(label, 18, y);
+        pdf.setTextColor(42, 55, 68);
+        pdf.text(String(value), 192, y, { align: "right" });
+        y += 12;
+      });
+      pdf.setFontSize(8);
+      pdf.setTextColor(104, 119, 133);
+      pdf.text("Scan the QR code to open the signed-in resident information page.", 18, 188);
+      pdf.addImage(qrImage, "PNG", pageWidth - 57, 204, 39, 39);
+      pdf.setFontSize(7);
+      pdf.text("RESIDENT INFORMATION", pageWidth - 57, 248);
+      pdf.save(`booking-proof-${booking.booking_id}.pdf`);
+    } catch (downloadError) {
+      setDocumentError(downloadError.message || "Could not create your booking proof.");
+    } finally {
+      setDocumentLoading(false);
+    }
+  }
 
   async function downloadChargeSummary() {
     setDocumentLoading(true);
@@ -76,12 +156,8 @@ function ResidentDashboard({ user, onNavigate, onSignOut }) {
         import("jspdf"),
         import("qrcode"),
       ]);
-      const verificationUrl = new URL(
-        `/verify-charge-summary/${data.verification_token}`,
-        window.location.origin,
-      );
-      verificationUrl.hash = `data=${encodeURIComponent(JSON.stringify(data.snapshot))}`;
-      const qrImage = await QRCode.toDataURL(verificationUrl.toString(), {
+      const residentInformationUrl = new URL("/resident-dashboard", PUBLIC_APP_URL);
+      const qrImage = await QRCode.toDataURL(residentInformationUrl.toString(), {
         errorCorrectionLevel: "M",
         margin: 1,
         width: 280,
@@ -130,10 +206,10 @@ function ResidentDashboard({ user, onNavigate, onSignOut }) {
       pdf.setFontSize(8);
       pdf.setTextColor(104, 119, 133);
       pdf.text("This document summarizes charges currently on file. It is not proof of payment.", 18, 181);
-      pdf.text("Scan the QR code to verify this summary and view its embedded data.", 18, 188);
+      pdf.text("Scan the QR code to open the signed-in resident information page.", 18, 188);
       pdf.addImage(qrImage, "PNG", pageWidth - 57, 204, 39, 39);
       pdf.setFontSize(7);
-      pdf.text("VERIFY DOCUMENT", pageWidth - 57, 248);
+      pdf.text("RESIDENT INFORMATION", pageWidth - 57, 248);
       pdf.save(`charge-summary-${data.snapshot.document_reference}.pdf`);
     } catch (downloadError) {
       setDocumentError(downloadError.message || "Could not create your charge summary.");
@@ -226,6 +302,11 @@ function ResidentDashboard({ user, onNavigate, onSignOut }) {
                   <button className="resident-download-button" type="button" onClick={downloadChargeSummary} disabled={documentLoading}>
                     <FileDown size={15} /> {documentLoading ? "Preparing PDF..." : "Download charge summary"}
                   </button>
+                  {booking?.status === "approved" && (
+                    <button className="resident-download-button" type="button" onClick={downloadBookingProof} disabled={documentLoading}>
+                      <FileDown size={15} /> {documentLoading ? "Preparing PDF..." : "Download booking proof"}
+                    </button>
+                  )}
                 </div>
                 <Building2 className="resident-hero-mark" size={88} strokeWidth={1} />
               </section>

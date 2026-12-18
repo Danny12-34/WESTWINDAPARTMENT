@@ -15,6 +15,7 @@ import apartmentEntryWalkway from "./assets/APARTMENT-COURTYARD.jpeg";
 import apartmentKitchen from "./assets/APARTMENT-KITCHEN.jpeg";
 import apartmentNeighborhood from "./assets/NEIGHBORHOOD-VIEW.jpeg";
 import westWindLogo from "./assets/west-wind-logo.png";
+import { formatTenantDate } from "./tenantUtils.js";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const featuredPhotos = [
@@ -33,6 +34,14 @@ const featuredPhotos = [
   { id: "entry-walkway", name: "A welcoming entrance", description: "A quiet walkway into the apartment community.", src: apartmentEntryWalkway },
   { id: "neighborhood", name: "A view of the neighborhood", description: "Discover the surroundings near WEST WIND APARTMENT.", src: apartmentNeighborhood },
 ];
+
+function formatFloor(floor) {
+  if (floor === 0) return "Ground floor";
+  const suffix = floor % 100 >= 11 && floor % 100 <= 13
+    ? "th"
+    : ({ 1: "st", 2: "nd", 3: "rd" }[floor % 10] || "th");
+  return `${floor}${suffix} floor`;
+}
 const imageGroups = [
   { id: "slides", title: "A place to feel at home", description: "Explore our property." },
   { id: "content", title: "Thoughtfully made for living", description: "Discover what makes WEST WIND APARTMENT special." },
@@ -48,6 +57,10 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
   const [contactSubmitting, setContactSubmitting] = useState(false);
   const [contactFormError, setContactFormError] = useState("");
   const [contactFormSuccess, setContactFormSuccess] = useState("");
+  const [bookingApartments, setBookingApartments] = useState([]);
+  const [bookingLoading, setBookingLoading] = useState(false);
+  const [bookingError, setBookingError] = useState("");
+  const [residentBooking, setResidentBooking] = useState(null);
 
   const accountPath =
     user?.role === "owner"
@@ -61,6 +74,41 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
       : user?.role === "resident"
         ? "Resident dashboard"
         : "Become a resident";
+
+  useEffect(() => {
+    if (page !== "booking") return undefined;
+    const controller = new AbortController();
+    async function loadBookingOptions() {
+      setBookingLoading(true);
+      setBookingError("");
+      try {
+        const response = await fetch(`${API_URL}/booking-apartments`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load apartment units.");
+        setBookingApartments(data);
+        if (user?.role === "resident") {
+          const bookingResponse = await fetch(`${API_URL}/bookings/me`, {
+            credentials: "include",
+            signal: controller.signal,
+          });
+          const bookingData = await bookingResponse.json();
+          if (!bookingResponse.ok) throw new Error(bookingData.error || "Could not load your booking.");
+          setResidentBooking(bookingData.booking);
+        }
+      } catch (loadError) {
+        if (loadError.name !== "AbortError") {
+          setBookingError(loadError.message || "Could not load apartment units.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setBookingLoading(false);
+      }
+    }
+    loadBookingOptions();
+    return () => controller.abort();
+  }, [page, user]);
 
   useEffect(() => {
     if (page !== "home") return undefined;
@@ -98,6 +146,18 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
       });
     return () => controller.abort();
   }, [page]);
+
+  function bookApartment(apartment) {
+    if (user?.role === "resident") {
+      onNavigate(`/tenant-registration?apartment_id=${apartment.apartment_id}`);
+      return;
+    }
+    if (user?.role === "owner") {
+      onNavigate(`/tenant-registration?apartment_id=${apartment.apartment_id}`);
+      return;
+    }
+    onNavigate(`/signup?apartment_id=${apartment.apartment_id}`);
+  }
 
   const uploadedHeroItems = [
     ...images.slides.map((image) => ({
@@ -228,6 +288,11 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
             onClick={(event) => { event.preventDefault(); navigateFromMenu("/about"); }}
           >About</a>
           <a
+            className={page === "booking" ? "site-nav-active" : ""}
+            href="/booking"
+            onClick={(event) => { event.preventDefault(); navigateFromMenu("/booking"); }}
+          >Booking</a>
+          <a
             className={page === "contact" ? "site-nav-active" : ""}
             href="/contact"
             onClick={(event) => { event.preventDefault(); navigateFromMenu("/contact"); }}
@@ -252,7 +317,73 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
       </header>
 
       <main className={page === "home" ? undefined : "landing-info-main"}>
-        {page === "about" ? (
+        {page === "booking" ? (
+          <section className="info-page booking-page">
+            <div className="info-page-hero">
+              <span className="landing-section-eyebrow">Apartment booking</span>
+              <h1>Choose your <em>apartment.</em></h1>
+              <p>Review the available units and submit your booking for owner approval.</p>
+            </div>
+            {bookingLoading ? (
+              <div className="empty-state"><div className="spinner" />Loading apartment units...</div>
+            ) : bookingError ? (
+              <div className="alert error-alert" role="alert">{bookingError}</div>
+            ) : (
+              <div className="booking-card-grid">
+                {bookingApartments.map((apartment) => {
+                  const hasBooking = Boolean(residentBooking?.apartment_id === apartment.apartment_id);
+                  const disabled = hasBooking;
+                  return (
+                    <article className="booking-unit-card" key={apartment.apartment_id}>
+                      <div className="booking-unit-image">
+                        {apartment.has_photo ? (
+                          <img
+                            src={`${API_URL}/apartments/${apartment.apartment_id}/photo`}
+                            alt={`${apartment.apartment_name} apartment`}
+                          />
+                        ) : (
+                          <Building2 size={44} strokeWidth={1.4} />
+                        )}
+                        <span className={`booking-unit-status ${apartment.unit_status === "Available" ? "available" : "occupied"}`}>
+                          {apartment.unit_status}
+                        </span>
+                      </div>
+                      <div className="booking-unit-content">
+                        <span>Unit #{apartment.apartment_id}</span>
+                        <h2>{apartment.apartment_name}</h2>
+                        <p>{apartment.apartment_rooms} rooms · {apartment.type} · {formatFloor(apartment.floor)}</p>
+                        <div className="booking-unit-occupied-ranges">
+                          <small>{apartment.unit_status === "Occupied" ? "Occupied from" : "Occupied date ranges"}</small>
+                          {apartment.occupied_ranges?.length ? (
+                            <ul>
+                              {apartment.occupied_ranges.map((range) => (
+                                <li key={`${range.arrival_date}-${range.departure_date}`}>
+                                  {formatTenantDate(range.arrival_date)} – {formatTenantDate(range.departure_date)}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span>{apartment.unit_status === "Occupied" ? "Occupied range unavailable" : "No occupied dates"}</span>
+                          )}
+                        </div>
+                        <strong><small>Amount</small>{Number(apartment.price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        <button
+                          className="landing-cta"
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => bookApartment(apartment)}
+                        >
+                          {hasBooking ? "Booking submitted" : "Book this unit"}
+                          <ArrowRight size={15} />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : page === "about" ? (
           <section className="info-page about-page">
             <div className="info-page-hero">
               <span className="landing-section-eyebrow">About WEST WIND APARTMENT</span>

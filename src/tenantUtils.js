@@ -16,6 +16,29 @@ export function formatTenantDate(dateValue) {
     : "—";
 }
 
+export function findOccupiedRangeConflict(arrivalDate, departureDate, occupiedRanges) {
+  const arrivalDateOnly = toTenantDateInput(arrivalDate);
+  const departureDateOnly = toTenantDateInput(departureDate);
+  if (
+    !arrivalDateOnly ||
+    !departureDateOnly ||
+    departureDateOnly < arrivalDateOnly
+  ) {
+    return null;
+  }
+
+  return occupiedRanges.find((range) => {
+    const rangeArrival = toTenantDateInput(range.arrival_date);
+    const rangeDeparture = toTenantDateInput(range.departure_date);
+    return (
+      rangeArrival &&
+      rangeDeparture &&
+      arrivalDateOnly <= rangeDeparture &&
+      departureDateOnly >= rangeArrival
+    );
+  }) || null;
+}
+
 function makeUtcDate(year, month, day) {
   const date = new Date(0);
   date.setUTCHours(0, 0, 0, 0);
