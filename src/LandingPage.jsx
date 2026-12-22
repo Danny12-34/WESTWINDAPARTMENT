@@ -116,7 +116,10 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
     const loadErrors = [];
     async function loadCategory(resource, id) {
       try {
-        const response = await fetch(`${API_URL}/${resource}/${id}`, { signal: controller.signal });
+        const response = await fetch(`${API_URL}/${resource}/${id}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `Could not load property ${resource}.`);
         return data;

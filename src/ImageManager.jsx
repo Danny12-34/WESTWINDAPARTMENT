@@ -46,7 +46,10 @@ function ImageManager({ onClose, isPage = false }) {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/${resource}/${category}`, { credentials: "include" });
+      const response = await fetch(`${API_URL}/${resource}/${category}`, {
+        credentials: "include",
+        cache: "no-store",
+      });
       const items = await readResponse(response, `Could not load ${resource}.`);
       setMedia(items.map((item) => ({
         id: item[idField],
