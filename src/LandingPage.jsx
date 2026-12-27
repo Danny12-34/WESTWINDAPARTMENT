@@ -501,8 +501,8 @@ function LandingPage({ page, user, notice, onNavigate, onSignOut }) {
         >
           <div className="landing-hero-copy">
             <span className="landing-eyebrow"><span /> Welcome to WEST WIND APARTMENT</span>
-            <h1>Find your place<br />to feel at <em>home.</em></h1>
-            <p>Thoughtful apartments, welcoming spaces, and attentive living in a community made for every day.</p>
+            <h1>Furnished Apartments in <em>Kibagabaga, Kigali.</em></h1>
+            <p>West Wind Apartment offers modern, comfortable furnished apartments in Kibagabaga with welcoming spaces and attentive living for every day.</p>
             {user?.role === "resident" ? (
               <p className="landing-notice">Signed in as {user.full_name}. Open your resident dashboard to view your account information.</p>
             ) : notice ? <p className="landing-notice">{notice}</p> : null}
