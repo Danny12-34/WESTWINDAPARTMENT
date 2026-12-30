@@ -8,11 +8,11 @@ import PasswordRecoveryPage from "./PasswordRecoveryPage.jsx";
 import ResidentDashboard from "./ResidentDashboard.jsx";
 import TenantRegistrationPage from "./TenantRegistrationPage.jsx";
 import TenantDetailsPage from "./TenantDetailsPage.jsx";
+import SEO from "./SEO.jsx";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
-function App() {
-  const [path, setPath] = useState(window.location.pathname);
+function AppContent({ path, setPath }) {  
   const [user, setUser] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [sessionError, setSessionError] = useState("");
@@ -217,4 +217,25 @@ function App() {
   );
 }
 
+
+
+function App() {
+  const [path, setPath] = useState(
+    window.location.pathname
+  );
+
+  return (
+    <>
+      <SEO path={path} />
+
+      <AppContent
+        path={path}
+        setPath={setPath}
+      />
+    </>
+  );
+}
+
 export default App;
+
+// export default AppContent;

@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /resident-dashboard
+Disallow: /login
+Disallow: /signup
+Disallow: /forgot-password
+Disallow: /tenant-registration
+Disallow: /tenant-details/
+Disallow: /verify-charge-summary/
+
+Sitemap: https://westwindapartments.gkminvest.com/sitemap.xml
